@@ -1,0 +1,421 @@
+import SwiftUI
+import AVFoundation
+import PhotosUI
+
+//音声再生画面
+struct VoicePlaybackView: View {
+    let selectedImages: [UIImage] //表示する画像配列
+    let dialogueSettings: [DialogueSetting] // セリフ設定
+    //再生状態・進行度・時間管理・プレイヤーを管理
+    @State private var currentPage = 1
+    @State private var totalPages = 3
+    @State private var isPlaying = false
+    @State private var progress: Double = 0.0
+    @State private var currentTime: Double = 0.0
+    @State private var duration: Double = 0.0
+    @State private var audioPlayer: AVAudioPlayer?
+    @State private var audioURL: String?
+    @State private var isDownloading = false
+    @State private var downloadError: String?
+    
+    @Binding var isPresented: Bool
+    @Binding var parentIsPresented: Bool
+    //保存時に選択状態をリセットするために親から受け取る参照
+    @Binding var selectedImagesBinding: [UIImage]
+    @Binding var pickerItemsBinding: [PhotosPickerItem]
+    
+    @StateObject private var apiService = APIService()
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            pageIndicatorSection
+            mainContentSection
+        }
+        .background(Color.white)
+        .onAppear {
+            // まずVOICEVOX APIで音声生成を試行
+            generateAndSetupAudio()
+        }
+    }
+    
+    // ページインジケーターセクション
+    private var pageIndicatorSection: some View {
+        HStack {
+            Spacer()
+            Text("\(currentPage)/\(totalPages)")
+                .font(.headline)
+                .foregroundColor(.black)
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+    }
+    
+    // メインコンテンツセクション
+    private var mainContentSection: some View {
+        ZStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    mangaPanelSection
+                    audioControlSection
+                }
+            }
+            saveButtonSection
+        }
+    }
+    
+    // 漫画パネルセクション
+    private var mangaPanelSection: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                ForEach(0..<selectedImages.count, id: \.self) { index in
+                    mangaImageCard(index: index, image: selectedImages[index])
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+    
+    // 個別の漫画画像カード
+    private func mangaImageCard(index: Int, image: UIImage) -> some View {
+        ZStack {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 300, height: 400)
+                .cornerRadius(12)
+                .shadow(radius: 5)
+            
+            // ページ番号
+            VStack {
+                HStack {
+                    Spacer()
+                    ZStack {
+                        Circle()
+                            .fill(Color.blue)
+                            .frame(width: 30, height: 30)
+                        
+                        Text("\(index + 1)")
+                            .font(.caption)
+                            .fontWeight(.bold)
+                            .foregroundColor(.white)
+                    }
+                    .padding(8)
+                }
+                Spacer()
+            }
+        }
+    }
+    
+    // 音声コントロールセクション
+    private var audioControlSection: some View {
+        Group {
+            if isDownloading {
+                downloadingView
+            } else if let error = downloadError {
+                errorView(error: error)
+            } else if audioURL != nil {
+                audioPlayerView
+            } else {
+                // VOICEVOXが失敗した場合は何も表示しない
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 80)
+    }
+    
+    // ダウンロード中ビュー
+    private var downloadingView: some View {
+        VStack(spacing: 16) {
+            ProgressView()
+                .scaleEffect(1.2)
+            Text("音声をダウンロード中...")
+                .font(.headline)
+                .foregroundColor(.gray)
+        }
+        .padding(.vertical, 40)
+    }
+    
+    // エラービュー
+    private func errorView(error: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.largeTitle)
+                .foregroundColor(.red)
+            Text("音声生成エラー")
+                .font(.headline)
+                .foregroundColor(.red)
+            Text(error)
+                .font(.body)
+                .foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+            
+            // 再試行ボタン
+            Button(action: {
+                downloadError = nil
+                generateAndSetupAudio()
+            }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.headline)
+                    Text("再試行")
+                        .font(.headline)
+                        .fontWeight(.semibold)
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .background(Color.blue)
+                .cornerRadius(25)
+            }
+            .padding(.top, 10)
+        }
+        .padding(.vertical, 40)
+    }
+    
+    // 音声プレイヤービュー
+    private var audioPlayerView: some View {
+        VStack(spacing: 8) {
+            Slider(value: $progress, in: 0...1)
+                .accentColor(.gray)
+            
+            // 時間表示
+            HStack {
+                Text(formatTime(currentTime))
+                    .font(.caption)
+                    .foregroundColor(.gray)
+                Spacer()
+                Text(formatTime(duration))
+                    .font(.caption)
+                    .foregroundColor(.gray)
+            }
+            
+            // 再生コントロール
+            HStack(spacing: 40) {
+                Button(action: skipBackward) {
+                    Image(systemName: "gobackward.30")
+                        .font(.title2)
+                        .foregroundColor(.black)
+                }
+                
+                Button(action: togglePlayback) {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title)
+                        .foregroundColor(.black)
+                }
+                
+                Button(action: skipForward) {
+                    Image(systemName: "goforward.30")
+                        .font(.title2)
+                        .foregroundColor(.black)
+                }
+            }
+        }
+    }
+    
+    
+    // 保存ボタンセクション
+    private var saveButtonSection: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                Button(action: saveRecording) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.headline)
+                        Text("保存")
+                            .font(.headline)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .background(Color.blue)
+                    .cornerRadius(25)
+                }
+                .padding(.trailing, 20)
+                .padding(.bottom, 20)
+            }
+        }
+    }
+    
+    
+    private func generateAndSetupAudio() {
+        print("デバッグ: generateAndSetupAudio() 開始")
+        print("デバッグ: 現在のisDownloading = \(isDownloading)")
+        
+        // 音声生成を開始
+        apiService.generateAudio(dialogueSettings: dialogueSettings) { audioURL in
+            DispatchQueue.main.async {
+                print("デバッグ: 音声生成完了、audioURL = \(audioURL ?? "nil")")
+                if let audioURL = audioURL {
+                    self.audioURL = audioURL
+                    print("デバッグ: downloadAndSetupAudio() を呼び出し")
+                    self.downloadAndSetupAudio(audioURL: audioURL)
+                } else {
+                    print("デバッグ: 音声生成失敗、エラーメッセージを設定")
+                    // VOICEVOX APIが失敗した場合、エラーメッセージを表示
+                    self.downloadError = "VOICEVOX APIでの音声生成に失敗しました。\n\n考えられる原因:\n• レート制限に達している（429エラー）\n• APIポイントが不足している\n• APIキーが無効または未設定\n• インターネット接続の問題\n\n解決方法:\n1. しばらく待ってから再試行（レート制限回避）\n2. 残りポイントを確認してください\n3. APIキーを確認してください\n\n（WEB版VOICEVOX APIを使用しています）"
+                    self.isDownloading = false
+                }
+            }
+        }
+    }
+    
+    private func downloadAndSetupAudio(audioURL: String) {
+        print("デバッグ: downloadAndSetupAudio() 開始")
+        print("デバッグ: audioURL = \(audioURL)")
+        
+        isDownloading = true
+        downloadError = nil
+        
+        guard let url = URL(string: audioURL) else {
+            print("デバッグ: 無効なURL")
+            downloadError = "無効なURLです"
+            isDownloading = false
+            return
+        }
+        
+        // キャッシュディレクトリにファイルを保存
+        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let audioFilename = url.lastPathComponent
+        let localAudioURL = cacheDir.appendingPathComponent(audioFilename)
+        
+        // 既にキャッシュされている場合はそれを使用
+        if FileManager.default.fileExists(atPath: localAudioURL.path) {
+            print("デバッグ: キャッシュされた音声ファイルを使用します: \(localAudioURL.path)")
+            isDownloading = false
+            setupAudioPlayerFromFile(url: localAudioURL)
+            return
+        }
+        
+        print("デバッグ: キャッシュファイルが存在しないため、ダウンロードを開始")
+        
+        URLSession.shared.dataTask(with: url) { data, response, error in
+            DispatchQueue.main.async {
+                print("デバッグ: URLSession完了")
+                self.isDownloading = false
+                
+                if let error = error {
+                    print("デバッグ: ダウンロードエラー: \(error.localizedDescription)")
+                    self.downloadError = "ダウンロードエラー: \(error.localizedDescription)"
+                    return
+                }
+                
+                guard let data = data else {
+                    self.downloadError = "音声データが取得できませんでした"
+                    return
+                }
+                
+                // キャッシュディレクトリに保存
+                do {
+                    try data.write(to: localAudioURL)
+                    print("音声ファイルをキャッシュに保存しました: \(localAudioURL.path)")
+                    self.setupAudioPlayerFromFile(url: localAudioURL)
+                } catch {
+                    print("キャッシュ保存に失敗、メモリから再生: \(error)")
+                    self.setupAudioPlayer(with: data)
+                }
+            }
+        }.resume()
+    }
+    
+    private func setupAudioPlayerFromFile(url: URL) {
+        print("デバッグ: setupAudioPlayerFromFile() 開始")
+        print("デバッグ: ファイルURL = \(url.path)")
+        
+        do {
+            audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer?.prepareToPlay()
+            duration = audioPlayer?.duration ?? 0.0
+            
+            print("デバッグ: 音声プレイヤー設定完了、duration = \(duration)")
+            
+            // プログレス更新用のタイマーを設定
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+                if let player = audioPlayer {
+                    currentTime = player.currentTime
+                    progress = duration > 0 ? currentTime / duration : 0.0
+                }
+            }
+        } catch {
+            print("デバッグ: 音声ファイル読み込みエラー: \(error.localizedDescription)")
+            downloadError = "音声プレイヤーの設定に失敗しました: \(error.localizedDescription)"
+        }
+    }
+    
+    private func setupAudioPlayer(with data: Data) {
+        do {
+            audioPlayer = try AVAudioPlayer(data: data)
+            audioPlayer?.prepareToPlay()
+            duration = audioPlayer?.duration ?? 0.0
+            
+            // プログレス更新用のタイマーを設定
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+                if let player = audioPlayer {
+                    currentTime = player.currentTime
+                    progress = duration > 0 ? currentTime / duration : 0.0
+                }
+            }
+        } catch {
+            downloadError = "音声プレイヤーの設定に失敗しました: \(error.localizedDescription)"
+        }
+    }
+    
+    //isPlayingに応じてplay/pause切替
+    private func togglePlayback() {
+        if isPlaying {
+            audioPlayer?.pause()
+        } else {
+            audioPlayer?.play()
+        }
+        isPlaying.toggle()
+    }
+    
+    private func skipForward() {
+        currentTime = min(currentTime + 5.0, duration)
+        audioPlayer?.currentTime = currentTime
+        progress = currentTime / duration
+    }
+    
+    private func skipBackward() {
+        currentTime = max(currentTime - 5.0, 0.0)
+        audioPlayer?.currentTime = currentTime
+        progress = currentTime / duration
+    }
+
+    //秒数をmm:ss文字列化
+    private func formatTime(_ time: Double) -> String {
+        let minutes = Int(time) / 60
+        let seconds = Int(time) % 60
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+    
+    private func saveRecording() {
+        // 全ての画像とdialogueSettingsを保存
+        if !selectedImages.isEmpty {
+            // LibraryStoreの参照を修正
+            let libraryStore = LibraryStore.shared
+            libraryStore.append(
+                images: selectedImages,
+                title: "音声化した画像",
+                dialogueSettings: dialogueSettings,
+                selectedAgeGroup: nil as String? // 年齢は全体設定なので個別セリフには保存しない
+            )
+        }
+        // 保存完了後、すべてを閉じてCameraHomeViewに戻る
+        DispatchQueue.main.async {
+            // 画像選択をリセット
+            selectedImagesBinding.removeAll()
+            pickerItemsBinding.removeAll()
+            // 現在のモーダルを閉じる
+            isPresented = false
+            // 親のモーダルも閉じる
+            parentIsPresented = false
+        }
+    }
+    
+}
