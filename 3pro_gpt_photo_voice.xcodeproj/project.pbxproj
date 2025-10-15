@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		3C8490D22E9CB98300622942 /* BIZUDPGothic-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3C8490D12E9CB98300622942 /* BIZUDPGothic-Regular.ttf */; };
+		3C8490D72E9CC11600622942 /* BIZUDPGothic-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3C8490D62E9CC11600622942 /* BIZUDPGothic-Bold.ttf */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		3C218C6B2E962AFA0076E472 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -27,6 +32,8 @@
 		3C218C5D2E962AF80076E472 /* 3pro_gpt_photo_voice.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = 3pro_gpt_photo_voice.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3C218C6A2E962AFA0076E472 /* 3pro_gpt_photo_voiceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = 3pro_gpt_photo_voiceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3C218C742E962AFA0076E472 /* 3pro_gpt_photo_voiceUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = 3pro_gpt_photo_voiceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3C8490D12E9CB98300622942 /* BIZUDPGothic-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BIZUDPGothic-Regular.ttf"; sourceTree = "<group>"; };
+		3C8490D62E9CC11600622942 /* BIZUDPGothic-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BIZUDPGothic-Bold.ttf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -79,6 +86,8 @@
 				3C218C6D2E962AFA0076E472 /* 3pro_gpt_photo_voiceTests */,
 				3C218C772E962AFA0076E472 /* 3pro_gpt_photo_voiceUITests */,
 				3C218C5E2E962AF80076E472 /* Products */,
+				3C8490D12E9CB98300622942 /* BIZUDPGothic-Regular.ttf */,
+				3C8490D62E9CC11600622942 /* BIZUDPGothic-Bold.ttf */,
 			);
 			sourceTree = "<group>";
 		};
@@ -212,6 +221,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3C8490D22E9CB98300622942 /* BIZUDPGothic-Regular.ttf in Resources */,
+				3C8490D72E9CC11600622942 /* BIZUDPGothic-Bold.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -395,8 +406,12 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 29RBJ87CT3;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "-pro-gpt-photo-voice-Info.plist";
+				INFOPLIST_KEY_NSCameraUsageDescription = "このアプリは漫画の画像を撮影するためにカメラを使用します。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "このアプリは画像を選択するためにフォトライブラリにアクセスします。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -422,8 +437,12 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 29RBJ87CT3;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "-pro-gpt-photo-voice-Info.plist";
+				INFOPLIST_KEY_NSCameraUsageDescription = "このアプリは漫画の画像を撮影するためにカメラを使用します。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "このアプリは画像を選択するためにフォトライブラリにアクセスします。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

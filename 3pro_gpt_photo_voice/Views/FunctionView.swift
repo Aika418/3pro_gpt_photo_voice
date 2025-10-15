@@ -17,6 +17,9 @@ struct FunctionView: View {
     @State private var imageAnalysisOrder: [Int] = [] // 解析順序を記録
     @State private var responsesReceived: Int = 0 // 受信した解析レスポンス数
     @State private var hasCreatedTextOnce: Bool = false // text.txtを一度だけ生成するフラグ
+    @State private var showVoiceButton: Bool = false // 音声化ボタンの表示制御
+    @State private var isKeyboardVisible: Bool = false // キーボード表示状態
+    @State private var editingTexts: [UUID: String] = [:] // TextEditor用の編集中テキスト（IME安定化）
     
     @Binding var isPresented: Bool
     @Binding var selectedImagesBinding: [UIImage]
@@ -24,7 +27,7 @@ struct FunctionView: View {
     
     @StateObject private var apiService = APIService()
     
-    let ageGroups = ["子供", "大人", "高齢"]
+    let ageGroups = ["子供", "学生", "大人", "高齢"]
     let genders = ["男性", "女性"]
     
     //親ビューから渡されたデータを初期化
@@ -51,7 +54,7 @@ struct FunctionView: View {
         .background(Color.white)
         .background(
             NavigationLink(
-                destination: VoicePlaybackView(selectedImages: selectedImages, dialogueSettings: dialogueSettings, isPresented: $showingVoicePlayback, parentIsPresented: $isPresented, selectedImagesBinding: $selectedImagesBinding, pickerItemsBinding: $pickerItemsBinding),
+                destination: VoicePlaybackView(selectedImages: selectedImages, dialogueSettings: dialogueSettings, imageDialogues: imageDialogues, isPresented: $showingVoicePlayback, parentIsPresented: $isPresented, selectedImagesBinding: $selectedImagesBinding, pickerItemsBinding: $pickerItemsBinding),
                 isActive: $showingVoicePlayback
             ) {
                 EmptyView()
@@ -90,6 +93,28 @@ struct FunctionView: View {
             print("デバッグ: 画像切り替え - インデックス: \(newIndex)")
             print("デバッグ: 現在のセリフ数: \(dialogueSettings.count)")
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardVisible = false
+        }
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button(action: {
+                    isPresented = false
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .udFont(.headline)
+                        Text("戻る")
+                            .udFont(.headline)
+                    }
+                    .foregroundColor(.blue)
+                }
+            }
+        }
     }
     
     // 画像表示セクション
@@ -97,62 +122,79 @@ struct FunctionView: View {
         Group {
             if !selectedImages.isEmpty {
                 VStack(spacing: 16) {
-                    // 画像表示
-                    ZStack {
-                        Image(uiImage: selectedImages[currentImageIndex])
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxHeight: 300)
-                            .cornerRadius(12)
-                            .shadow(radius: 5)
-
-                        // 画像番号表示
-                        VStack {
-                            HStack {
-                                Spacer()
-                                ZStack {
-                                    Circle()
-                                        .fill(Color.blue)
-                                        .frame(width: 30, height: 30)
-
-                                    Text("\(currentImageIndex + 1)/\(selectedImages.count)")
-                                        .font(.caption)
-                                        .fontWeight(.bold)
-                                        .foregroundColor(.white)
+                    // 画像表示＋ナビゲーション（矢印を画像の上に表示）
+                    VStack(spacing: 8) {
+                        // ナビゲーションバー（上）
+                        HStack {
+                            Button(action: {
+                                if currentImageIndex > 0 {
+                                    withAnimation(.easeInOut) {
+                                        currentImageIndex -= 1
+                                    }
                                 }
-                                .padding(8)
+                            }) {
+                                Image(systemName: "chevron.left")
+                                    .udFont(.title2)
+                                    .foregroundColor(currentImageIndex > 0 ? .blue : .gray)
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.gray.opacity(currentImageIndex > 0 ? 0.15 : 0.08))
+                                    .clipShape(Circle())
                             }
+                            .disabled(currentImageIndex <= 0)
+
                             Spacer()
+
+                            Button(action: {
+                                if currentImageIndex < selectedImages.count - 1 {
+                                    withAnimation(.easeInOut) {
+                                        currentImageIndex += 1
+                                    }
+                                }
+                            }) {
+                                Image(systemName: "chevron.right")
+                                    .udFont(.title2)
+                                    .foregroundColor(currentImageIndex < selectedImages.count - 1 ? .blue : .gray)
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.gray.opacity(currentImageIndex < selectedImages.count - 1 ? 0.15 : 0.08))
+                                    .clipShape(Circle())
+                            }
+                            .disabled(currentImageIndex >= selectedImages.count - 1)
+                        }
+                        .padding(.horizontal, 8)
+
+                        // 画像（フル幅・縮まない）
+                        ZStack {
+                            GeometryReader { geo in
+                                Image(uiImage: selectedImages[currentImageIndex])
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: geo.size.width) // full available width
+                                    .cornerRadius(12)
+                                    .shadow(radius: 5)
+                                    .id(currentImageIndex)
+                            }
+
+                            // 画像番号バッジ（右上）
+                            VStack {
+                                HStack {
+                                    Spacer()
+                                    ZStack {
+                                        Circle()
+                                            .fill(Color.blue)
+                                            .frame(width: 30, height: 30)
+                                        Text("\(currentImageIndex + 1)/\(selectedImages.count)")
+                                            .udFont(.caption)
+                                            .fontWeight(.bold)
+                                            .foregroundColor(.white)
+                                    }
+                                    .padding(8)
+                                }
+                                Spacer()
+                            }
                         }
                     }
-
-                    // 画像ナビゲーション
-                    HStack(spacing: 20) {
-                        Button(action: {
-                            if currentImageIndex > 0 {
-                                currentImageIndex -= 1
-                            }
-                        }) {
-                            Image(systemName: "chevron.left")
-                                .font(.title2)
-                                .foregroundColor(currentImageIndex > 0 ? .blue : .gray)
-                        }
-                        .disabled(currentImageIndex <= 0)
-
-                        Spacer()
-
-                        Button(action: {
-                            if currentImageIndex < selectedImages.count - 1 {
-                                currentImageIndex += 1
-                            }
-                        }) {
-                            Image(systemName: "chevron.right")
-                                .font(.title2)
-                                .foregroundColor(currentImageIndex < selectedImages.count - 1 ? .blue : .gray)
-                        }
-                        .disabled(currentImageIndex >= selectedImages.count - 1)
-                    }
-                    .padding(.horizontal, 20)
+                    // overall height for the image area + nav bar（キーボード表示時は縮小）
+                    .frame(height: isKeyboardVisible ? min(UIScreen.main.bounds.height * 0.3, 300) : min(UIScreen.main.bounds.height * 0.58, 700))
                 }
                 .padding(.horizontal, 20)
             } else {
@@ -166,7 +208,7 @@ struct FunctionView: View {
                                 .font(.largeTitle)
                                 .foregroundColor(.gray)
                             Text("画像が選択されていません")
-                                .font(.headline)
+                                .udFont(.headline)
                                 .foregroundColor(.gray)
                         }
                     )
@@ -185,7 +227,7 @@ struct FunctionView: View {
                 // 画像が選択されていない場合の表示
                 VStack(alignment: .leading, spacing: 12) {
                     Text("セリフ")
-                        .font(.headline)
+                        .udFont(.headline)
                         .foregroundColor(.black)
 
                     RoundedRectangle(cornerRadius: 8)
@@ -193,7 +235,7 @@ struct FunctionView: View {
                         .frame(height: 100)
                         .overlay(
                             Text("画像を選択してください")
-                                .font(.body)
+                                .udFont(.body)
                                 .foregroundColor(.gray)
                         )
                 }
@@ -205,51 +247,201 @@ struct FunctionView: View {
     // 現在の画像に対応するセリフセクション
     private func dialogueSectionForCurrentImage() -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("セリフ (全画像)")
-                .font(.headline)
-                .foregroundColor(.black)
-
             if !dialogueSettings.isEmpty {
-                // 全てのセリフを表示
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(dialogueSettings.enumerated()), id: \.element.id) { index, dialogue in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(dialogue.dialogueText)
-                                .font(.body)
-                                .foregroundColor(.black)
-                                .padding()
-                                .background(Color.blue.opacity(0.1))
-                                .cornerRadius(8)
-                            
-                            HStack {
-                                Text("性別: \(dialogue.selectedGender)")
-                                    .font(.caption)
-                                    .foregroundColor(.gray)
-                                Spacer()
-                            }
-                        }
-                    }
-                }
+                dialogueListSection
             } else {
-                // セリフがまだない場合
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.gray.opacity(0.1))
-                    .frame(height: 100)
-                    .overlay(
-                        Text("AI解析を待機中...")
-                            .font(.body)
-                            .foregroundColor(.gray)
-                    )
+                loadingDialogueSection
             }
         }
         .padding(.horizontal, 20)
+    }
+    
+    // セリフリストセクション
+    private var dialogueListSection: some View {
+        ScrollView {
+            LazyVStack(spacing: 16) {
+                ForEach(Array(dialogueSettings.enumerated()), id: \.element.id) { index, dialogue in
+                    VStack(spacing: 8) {
+                        dialogueItemView(for: index, dialogue: dialogue)
+                        
+                        // セリフ追加ボタン（+マークのみ）
+                        Button(action: {
+                            addDialogueAfter(index: index)
+                        }) {
+                            Image(systemName: "plus.circle.fill")
+                                .foregroundColor(.green)
+                                .udFont(.title2)
+                                .frame(width: 30, height: 30)
+                                .background(Color.green.opacity(0.1))
+                                .clipShape(Circle())
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+    
+    // 個別セリフアイテムビュー
+    private func dialogueItemView(for index: Int, dialogue: DialogueSetting) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            dialogueHeader(for: index)
+            dialogueContentSection(for: index, dialogue: dialogue)
+            
+            // 年齢と性別の選択セクション
+            HStack(spacing: 20) {
+                ageSelectionSection(for: index, setting: dialogue)
+                genderSelectionSection(for: index, setting: dialogue)
+            }
+            
+            doneButtonSection
+        }
+        .padding()
+        .background(Color.blue.opacity(0.05))
+        .cornerRadius(12)
+    }
+    
+    // セリフヘッダー（番号と移動ボタン）
+    private func dialogueHeader(for index: Int) -> some View {
+        HStack {
+            Text("セリフ \(index + 1)")
+                .udFont(.headline)
+                .foregroundColor(.black)
+            
+            Spacer()
+            
+            // 移動ボタン
+            HStack(spacing: 8) {
+                // 上に移動ボタン
+                Button(action: {
+                    moveDialogueUp(index: index)
+                }) {
+                    Image(systemName: "chevron.up")
+                        .foregroundColor(index > 0 ? .blue : .gray)
+                        .font(.title3)
+                        .frame(width: 30, height: 30)
+                        .background(Color.gray.opacity(index > 0 ? 0.15 : 0.08))
+                        .clipShape(Circle())
+                }
+                .disabled(index <= 0)
+                
+                // 下に移動ボタン
+                Button(action: {
+                    moveDialogueDown(index: index)
+                }) {
+                    Image(systemName: "chevron.down")
+                        .foregroundColor(index < dialogueSettings.count - 1 ? .blue : .gray)
+                        .font(.title3)
+                        .frame(width: 30, height: 30)
+                        .background(Color.gray.opacity(index < dialogueSettings.count - 1 ? 0.15 : 0.08))
+                        .clipShape(Circle())
+                }
+                .disabled(index >= dialogueSettings.count - 1)
+            }
+        }
+    }
+    
+    // セリフ内容セクション
+    private func dialogueContentSection(for index: Int, dialogue: DialogueSetting) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("セリフ内容")
+                .udFont(.subheadline)
+                .foregroundColor(.gray)
+            
+            dialogueTextEditor(for: index, dialogue: dialogue)
+        }
+    }
+    
+    // セリフテキストエディター
+    private func dialogueTextEditor(for index: Int, dialogue: DialogueSetting) -> some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: Binding(
+                get: { editingTexts[dialogue.id, default: dialogue.dialogueText] },
+                set: { newValue in
+                    editingTexts[dialogue.id] = newValue
+                }
+            ))
+            .udFont(.body)
+            .foregroundColor(.black)
+            .frame(minHeight: 80)
+            .padding(8)
+            .background(Color.gray.opacity(0.1))
+            .cornerRadius(8)
+            .onAppear {
+                if editingTexts[dialogue.id] == nil {
+                    editingTexts[dialogue.id] = dialogue.dialogueText
+                }
+            }
+            .onChange(of: editingTexts[dialogue.id] ?? "") { newValue in
+                if index < dialogueSettings.count {
+                    dialogueSettings[index].dialogueText = newValue
+                }
+            }
+            .onTapGesture {
+                isKeyboardVisible = true
+            }
+            .textInputAutocapitalization(.never)
+            .disableAutocorrection(false)
+            .autocorrectionDisabled(false)
+            .submitLabel(.done)
+            
+            // プレースホルダー
+            if (editingTexts[dialogue.id] ?? dialogue.dialogueText).isEmpty {
+                Text("セリフを入力してください")
+                    .udFont(.body)
+                    .foregroundColor(.gray.opacity(0.6))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 16)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+    
+    // 完了ボタンセクション
+    private var doneButtonSection: some View {
+        Group {
+            if isKeyboardVisible {
+                Button(action: {
+                    hideKeyboard()
+                }) {
+                    HStack {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.white)
+                        Text("完了")
+                            .foregroundColor(.white)
+                            .udFont(.headline)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.blue)
+                    .cornerRadius(20)
+                }
+            }
+        }
+    }
+    
+    // ローディングセクション
+    private var loadingDialogueSection: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "text.bubble")
+                .font(.largeTitle)
+                .foregroundColor(.gray)
+            Text("AI解析中...")
+                .udFont(.headline)
+                .foregroundColor(.gray)
+            Text("画像からセリフを抽出しています")
+                .udFont(.body)
+                .foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 40)
     }
     
     // 個別セリフセクション
     private func dialogueSection(for index: Int, setting: DialogueSetting) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("セリフ \(index + 1)")
-                .font(.headline)
+                .udFont(.headline)
                 .foregroundColor(.black)
 
             ScrollView {
@@ -261,7 +453,7 @@ struct FunctionView: View {
                         }
                     }
                 ))
-                    .font(.body)
+                    .udFont(.body)
                     .foregroundColor(.black)
                     .frame(minHeight: 100)
                     .padding(8)
@@ -273,12 +465,12 @@ struct FunctionView: View {
             // 設定入力セクション（各セリフごと）
             VStack(alignment: .leading, spacing: 16) {
                 Text("設定 \(index + 1)")
-                    .font(.headline)
+                    .udFont(.headline)
                     .foregroundColor(.black)
 
                 // 年齢・性別選択
                 HStack(spacing: 20) {
-                    ageSelectionSection
+                    ageSelectionSection(for: index, setting: setting)
                     genderSelectionSection(for: index, setting: setting)
                 }
             }
@@ -286,25 +478,31 @@ struct FunctionView: View {
         .padding(.horizontal, 20)
     }
     
-    // 年齢選択セクション
-    private var ageSelectionSection: some View {
+    // 年齢選択セクション（個別セリフ用）
+    private func ageSelectionSection(for index: Int, setting: DialogueSetting) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("年齢")
-                .font(.subheadline)
+                .udFont(.subheadline)
                 .foregroundColor(.black)
 
             Menu {
                 ForEach(ageGroups, id: \.self) { ageGroup in
-                    Button(ageGroup) {
-                        selectedAgeGroup = ageGroup
+                    Button(action: {
+                        if index < dialogueSettings.count {
+                            dialogueSettings[index].selectedAge = ageGroup
+                        }
+                    }) {
+                        ageMenuRow(for: ageGroup)
                     }
                 }
             } label: {
                 HStack {
-                    Image(systemName: "person.fill")
-                        .foregroundColor(.blue)
-                    Text("▼ \(selectedAgeGroup)")
-                        .font(.body)
+                    Image(imageNameForAge(setting.selectedAge))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
+                    Text("▼ \(setting.selectedAge)")
+                        .udFont(.body)
                         .foregroundColor(.black)
                     Spacer()
                 }
@@ -320,23 +518,27 @@ struct FunctionView: View {
     private func genderSelectionSection(for index: Int, setting: DialogueSetting) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("性別")
-                .font(.subheadline)
+                .udFont(.subheadline)
                 .foregroundColor(.black)
 
             Menu {
                 ForEach(genders, id: \.self) { gender in
-                    Button(gender) {
+                    Button(action: {
                         if index < dialogueSettings.count {
                             dialogueSettings[index].selectedGender = gender
                         }
+                    }) {
+                        genderMenuRow(for: gender)
                     }
                 }
             } label: {
                 HStack {
-                    Image(systemName: "person.fill")
-                        .foregroundColor(.blue)
+                    Image(imageNameForGender(setting.selectedGender))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
                     Text("▼ \(setting.selectedGender)")
-                        .font(.body)
+                        .udFont(.body)
                         .foregroundColor(.black)
                     Spacer()
                 }
@@ -365,32 +567,56 @@ struct FunctionView: View {
     
     // 音声ボタンセクション
     private var voiceButtonSection: some View {
-        HStack {
-            Spacer()
-            // 音声生成ボタン
-            Button(action: {
-                generateAudioAndNavigate()
-            }) {
-                HStack(spacing: 8) {
-                    if apiService.isGeneratingAudio {
-                        ProgressView()
-                            .scaleEffect(0.8)
+        VStack(spacing: 16) {
+            // txtファイル作成ボタン
+            HStack {
+                Spacer()
+                Button(action: {
+                    createCombinedTextFile()
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.text")
                             .foregroundColor(.white)
-                    } else {
-                        Image(systemName: "mic.fill")
+                        Text("txtファイル作成")
                             .foregroundColor(.white)
+                            .udFont(.headline)
                     }
-                    Text(apiService.isGeneratingAudio ? "音声生成中..." : "音声へ")
-                        .foregroundColor(.white)
-                        .font(.headline)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(Color.green)
+                    .cornerRadius(25)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .background(apiService.isGeneratingAudio ? Color.gray : Color.blue)
-                .cornerRadius(25)
+                .disabled(!hasAnyDialogues())
             }
-            .disabled(apiService.isGeneratingAudio || !hasAnyDialogues())
             
+            // 音声生成ボタン（txtファイル作成後に表示）
+            if showVoiceButton {
+                HStack {
+                    Spacer()
+                    Button(action: {
+                        generateAudioAndNavigate()
+                    }) {
+                        HStack(spacing: 8) {
+                            if apiService.isGeneratingAudio {
+                                ProgressView()
+                                    .scaleEffect(0.8)
+                                    .foregroundColor(.white)
+                            } else {
+                                Image(systemName: "mic.fill")
+                                    .foregroundColor(.white)
+                            }
+                            Text(apiService.isGeneratingAudio ? "音声生成中..." : "音声へ")
+                                .foregroundColor(.white)
+                                .udFont(.headline)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .background(apiService.isGeneratingAudio ? Color.gray : Color.blue)
+                        .cornerRadius(25)
+                    }
+                    .disabled(apiService.isGeneratingAudio || !hasAnyDialogues())
+                }
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 20)
@@ -402,9 +628,11 @@ struct FunctionView: View {
         print("デバッグ: AI応答内容:")
         print(response)
         
-        // 複数のセリフブロックを抽出（より柔軟なパターン）
-        let blockPattern = "【([^】]+)】\\s*セリフ:?\\s*「([^」]+)」"
-        let regex = try! NSRegularExpression(pattern: blockPattern, options: [])
+        // 複数のセリフブロックを抽出（性別＋任意の年齢に対応／改行対応）
+        // パターン1: 【男性】年齢: 大人 セリフ: 「...」
+        // パターン2: 【男性】セリフ: 「...」
+        let blockPattern = "【([^】]+)】(?:年齢:\\s*([^\\s]+)\\s*)?セリフ:?\\s*「([^」]+)」"
+        let regex = try! NSRegularExpression(pattern: blockPattern, options: [.dotMatchesLineSeparators])
         let matches = regex.matches(in: response, options: [], range: NSRange(location: 0, length: response.utf16.count))
         
         print("デバッグ: 正規表現マッチ数: \(matches.count)")
@@ -412,29 +640,45 @@ struct FunctionView: View {
         var newSettings: [DialogueSetting] = []
         
         for match in matches {
-            if match.numberOfRanges >= 3 {
+            if match.numberOfRanges >= 4 {
                 let genderRange = match.range(at: 1)
-                let dialogueRange = match.range(at: 2)
+                let ageRange = match.range(at: 2) // 任意
+                let dialogueRange = match.range(at: 3)
                 
                 if let genderString = Range(genderRange, in: response),
                    let dialogueString = Range(dialogueRange, in: response) {
                     
                     let gender = String(response[genderString]).trimmingCharacters(in: .whitespacesAndNewlines)
                     let dialogue = String(response[dialogueString])
+                    let age: String = {
+                        if ageRange.location != NSNotFound, let ageString = Range(ageRange, in: response) {
+                            let extractedAge = String(response[ageString]).trimmingCharacters(in: .whitespacesAndNewlines)
+                            return extractedAge.isEmpty ? "大人" : extractedAge
+                        } else { return "大人" }
+                    }()
                     
                     print("デバッグ: 抽出された性別: '\(gender)'")
+                    print("デバッグ: 抽出された年齢: '\(age)'")
                     print("デバッグ: 抽出されたセリフ: '\(dialogue)'")
                     
                     // 性別の正規化
                     let normalizedGender = gender.contains("男性") ? "男性" : (gender.contains("女性") ? "女性" : "男性")
                     
+                    // 年齢の正規化
+                    let normalizedAge: String
+                    if age.contains("子供") { normalizedAge = "子供" }
+                    else if age.contains("学生") { normalizedAge = "学生" }
+                    else if age.contains("高齢") { normalizedAge = "高齢" }
+                    else { normalizedAge = "大人" }
+                    
                     let setting = DialogueSetting(
                         dialogueText: dialogue,
-                        selectedGender: normalizedGender
+                        selectedGender: normalizedGender,
+                        selectedAge: normalizedAge
                     )
                     newSettings.append(setting)
                     
-                    print("デバッグ: セリフ設定を追加: \(dialogue) (\(normalizedGender))")
+                    print("デバッグ: セリフ設定を追加: \(dialogue) (\(normalizedGender), \(normalizedAge))")
                 }
             }
         }
@@ -455,20 +699,19 @@ struct FunctionView: View {
             completedImageIndices.insert(apiService.currentAnalyzingImageIndex)
             print("デバッグ: 完了画像インデックス: \(completedImageIndices.sorted())")
             
-            // 受信レスポンス数を更新し、全件受信かつ未生成ならtext.txtを一度だけ生成
+            // 受信レスポンス数を更新（txtファイル作成は手動に変更）
             responsesReceived += 1
             print("デバッグ: responsesReceived = \(responsesReceived)/\(selectedImages.count)")
-            if responsesReceived >= selectedImages.count && !hasCreatedTextOnce && !selectedImages.isEmpty {
-                hasCreatedTextOnce = true
-                print("デバッグ: 全レスポンス受信を検知し、txt作成を一度だけ実行します")
-                createCombinedTextFile()
-            }
+            print("デバッグ: AI解析完了。セリフを編集してから「txtファイル作成」ボタンを押してください。")
         } else {
             print("デバッグ: セリフが解析されませんでした。フォールバック処理を試行します")
             
             // フォールバック: より柔軟なパターンで解析を試行
-            let fallbackPattern = "([男女]性).*?「([^」]+)」"
-            let fallbackRegex = try! NSRegularExpression(pattern: fallbackPattern, options: [])
+            // パターン1: 【男性】年齢: 大人 セリフ: 「...」
+            // パターン2: 【男性】セリフ: 「...」
+            // パターン3: 男性 セリフ: 「...」
+            let fallbackPattern = "(?:【([^】]+)】|([男女]性)).*?セリフ:?\\s*「([^」]+)」"
+            let fallbackRegex = try! NSRegularExpression(pattern: fallbackPattern, options: [.dotMatchesLineSeparators])
             let fallbackMatches = fallbackRegex.matches(in: response, options: [], range: NSRange(location: 0, length: response.utf16.count))
             
             print("デバッグ: フォールバック正規表現マッチ数: \(fallbackMatches.count)")
@@ -476,21 +719,32 @@ struct FunctionView: View {
             var fallbackSettings: [DialogueSetting] = []
             
             for match in fallbackMatches {
-                if match.numberOfRanges >= 3 {
-                    let genderRange = match.range(at: 1)
-                    let dialogueRange = match.range(at: 2)
+                if match.numberOfRanges >= 4 {
+                    let genderRange1 = match.range(at: 1) // 【男性】パターン
+                    let genderRange2 = match.range(at: 2) // 男性パターン
+                    let dialogueRange = match.range(at: 3)
                     
-                    if let genderString = Range(genderRange, in: response),
-                       let dialogueString = Range(dialogueRange, in: response) {
-                        
-                        let gender = String(response[genderString]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let dialogueString = Range(dialogueRange, in: response) {
                         let dialogue = String(response[dialogueString])
+                        let gender: String
+                        
+                        if genderRange1.location != NSNotFound, let genderString = Range(genderRange1, in: response) {
+                            // 【男性】パターン
+                            let extractedGender = String(response[genderString]).trimmingCharacters(in: .whitespacesAndNewlines)
+                            gender = extractedGender.contains("男性") ? "男性" : (extractedGender.contains("女性") ? "女性" : "男性")
+                        } else if genderRange2.location != NSNotFound, let genderString = Range(genderRange2, in: response) {
+                            // 男性パターン
+                            gender = String(response[genderString]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        } else {
+                            gender = "男性" // デフォルト
+                        }
                         
                         print("デバッグ: フォールバック - 性別: '\(gender)', セリフ: '\(dialogue)'")
                         
                         let setting = DialogueSetting(
                             dialogueText: dialogue,
-                            selectedGender: gender
+                            selectedGender: gender,
+                            selectedAge: "大人" // フォールバック時はデフォルトで大人
                         )
                         fallbackSettings.append(setting)
                     }
@@ -514,14 +768,10 @@ struct FunctionView: View {
                 completedImageIndices.insert(apiService.currentAnalyzingImageIndex)
                 print("デバッグ: 完了画像インデックス: \(completedImageIndices.sorted())")
                 
-                // 受信レスポンス数を更新し、全件受信かつ未生成ならtext.txtを一度だけ生成
+                // 受信レスポンス数を更新（txtファイル作成は手動に変更）
                 responsesReceived += 1
                 print("デバッグ: responsesReceived = \(responsesReceived)/\(selectedImages.count)")
-                if responsesReceived >= selectedImages.count && !hasCreatedTextOnce && !selectedImages.isEmpty {
-                    hasCreatedTextOnce = true
-                    print("デバッグ: 全レスポンス受信を検知し、txt作成を一度だけ実行します")
-                    createCombinedTextFile()
-                }
+                print("デバッグ: AI解析完了。セリフを編集してから「txtファイル作成」ボタンを押してください。")
             } else {
                 print("デバッグ: フォールバック処理でもセリフを解析できませんでした")
             }
@@ -611,7 +861,10 @@ struct FunctionView: View {
                 print("デバッグ: アラートを表示しようとしています")
                 self.textFileAlertMessage = "全\(dialogueSettings.count)個のセリフをまとめた\ntext.txtファイルが作成されました！\n\n\(textFileURL.path)"
                 self.showingTextFileAlert = true
+                // txtファイル作成後に音声化ボタンを表示
+                self.showVoiceButton = true
                 print("デバッグ: showingTextFileAlert = \(self.showingTextFileAlert)")
+                print("デバッグ: showVoiceButton = \(self.showVoiceButton)")
             }
         } catch {
             print("text.txtの作成に失敗しました: \(error)")
@@ -651,6 +904,84 @@ struct FunctionView: View {
     }
     
     
+    // キーボードを下げる関数
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        isKeyboardVisible = false
+    }
+    
+    // セリフの順番を移動する関数（上に移動）
+    private func moveDialogueUp(index: Int) {
+        guard index > 0 && index < dialogueSettings.count else { return }
+        
+        // セリフを一つ上に移動
+        let item = dialogueSettings.remove(at: index)
+        dialogueSettings.insert(item, at: index - 1)
+        
+        // imageDialoguesも更新
+        updateImageDialogues()
+        
+        print("セリフ \(index + 1) を上に移動しました")
+    }
+    
+    // セリフの順番を移動する関数（下に移動）
+    private func moveDialogueDown(index: Int) {
+        guard index >= 0 && index < dialogueSettings.count - 1 else { return }
+        
+        // セリフを一つ下に移動
+        let item = dialogueSettings.remove(at: index)
+        dialogueSettings.insert(item, at: index + 1)
+        
+        // imageDialoguesも更新
+        updateImageDialogues()
+        
+        print("セリフ \(index + 1) を下に移動しました")
+    }
+    
+    // セリフを追加する関数（指定位置の後）
+    private func addDialogueAfter(index: Int) {
+        let newDialogue = DialogueSetting(
+            dialogueText: "",
+            selectedGender: "男性",
+            selectedAge: "大人"
+        )
+        
+        // 指定位置の後に挿入
+        dialogueSettings.insert(newDialogue, at: index + 1)
+        
+        // imageDialoguesも更新
+        updateImageDialogues()
+        
+        print("セリフ \(index + 2) の位置に新しいセリフを追加しました")
+    }
+    
+    // セリフを最後に追加する関数
+    private func addDialogueAtEnd() {
+        let newDialogue = DialogueSetting(
+            dialogueText: "",
+            selectedGender: "男性",
+            selectedAge: "大人"
+        )
+        
+        // 最後に追加
+        dialogueSettings.append(newDialogue)
+        
+        // imageDialoguesも更新
+        updateImageDialogues()
+        
+        print("最後に新しいセリフを追加しました（総数: \(dialogueSettings.count)）")
+    }
+    
+    // imageDialoguesを更新する関数
+    private func updateImageDialogues() {
+        // 現在の画像のセリフを更新（簡易的な実装）
+        if currentImageIndex < imageDialogues.count {
+            // 実際の実装では、どの画像のセリフかを正確に判定する必要がある
+            // 現在は全てのセリフを現在の画像に割り当て
+            imageDialogues[currentImageIndex] = dialogueSettings
+        }
+    }
+    
     private func getPrompt() -> String {
         return """
 注意：この画像は市販漫画の一部であり、教育目的で解析しています。
@@ -666,11 +997,52 @@ struct FunctionView: View {
 5. 各セリフやモノローグを話の進む順番に書き出してください。
 6. 出力は必ず以下の形式で統一してください：
 【性別を男性/女性から選択】
+【年齢を子供/大人/学生/高齢から選択】
 セリフ: 「セリフ内容」
 7. 性別がキャラクターの人物像から不明な場合は男性を選択してください。
-8. セリフは絶対に勝手に改変せず、画像から読み取ったテキストのみを正確に表示してください。
+8. 年齢がキャラクターの人物像から不明な場合は大人を選択してください。
+9. セリフは絶対に勝手に改変せず、画像から読み取ったテキストのみを正確に表示してください。
 
 このルールに従い、提供された画像から話の順番に沿ってセリフを抽出してください。
 """
+    }
+    
+    private func imageNameForAge(_ age: String) -> String {
+        switch age {
+        case "子供":
+            return "child"
+        case "学生":
+            return "student"
+        case "大人":
+            return "adult"
+        default:
+            return "eldery"
+        }
+    }
+    
+    private func imageNameForGender(_ gender: String) -> String {
+        return gender == "男性" ? "man" : "woman"
+    }
+    
+    private func ageMenuRow(for age: String) -> some View {
+        HStack {
+            Image(imageNameForAge(age))
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+            Text(age)
+                .udFont(.body)
+        }
+    }
+    
+    private func genderMenuRow(for gender: String) -> some View {
+        HStack {
+            Image(imageNameForGender(gender))
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+            Text(gender)
+                .udFont(.body)
+        }
     }
 }

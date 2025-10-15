@@ -1,7 +1,16 @@
 import Foundation
 import AVFoundation
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
+
+// 音声時間情報のデータモデル
+struct AudioTimingInfo: Codable {
+    let dialogueIndex: Int
+    let startTime: Double
+    let duration: Double
+}
 
 class APIService: ObservableObject {
     @Published var responseText: String = "ここにAPIの返答が表示されます"
@@ -13,6 +22,24 @@ class APIService: ObservableObject {
     private let apiKey = ""
     
     @Published var currentAnalyzingImageIndex: Int = 0
+    
+    // 音声時間情報を保存
+    private var audioTimingInfos: [AudioTimingInfo] = []
+    
+    // 音声時間情報を取得
+    func getAudioTimingInfo(for dialogueIndex: Int) -> AudioTimingInfo? {
+        return audioTimingInfos.first { $0.dialogueIndex == dialogueIndex }
+    }
+    
+    // 音声時間情報を保存
+    func saveAudioTimingInfo(_ timingInfo: AudioTimingInfo) {
+        audioTimingInfos.append(timingInfo)
+    }
+    
+    // 音声時間情報をクリア
+    func clearAudioTimingInfos() {
+        audioTimingInfos.removeAll()
+    }
     
     func callOpenAIAPI(with images: [UIImage], prompt: String, imageIndex: Int = 0) {
         currentAnalyzingImageIndex = imageIndex
@@ -174,7 +201,7 @@ class APIService: ObservableObject {
     // WEB版VOICEVOX APIを使用した音声生成（順次処理でレート制限回避）
     private func generateAudioWithWebAPI(dialogueSettings: [DialogueSetting], completion: @escaping (Result<String, Error>) -> Void) {
         // APIキー（実際のアプリでは設定画面で入力）
-        let apiKey = "" // 実際のAPIキーに置き換え
+        let apiKey = "k7Q-67K2r566059" // 実際のAPIキーに置き換え
         
         // 順次処理でレート制限を回避
         var audioFiles: [URL] = []
@@ -205,7 +232,8 @@ class APIService: ObservableObject {
             print("音声生成開始 (セリフ \(index + 1)/\(dialogueSettings.count)): \(setting.dialogueText)")
             
             // WEB版VOICEVOX APIで音声生成
-            generateSingleAudio(text: setting.dialogueText, speaker: setting.selectedGender == "男性" ? 11 : 10, apiKey: apiKey) { result in
+            let speaker = self.speakerId(for: setting)
+            generateSingleAudio(text: setting.dialogueText, speaker: speaker, apiKey: apiKey) { result in
                 switch result {
                 case .success(let audioData):
                     // 音声データをファイルに保存
@@ -339,6 +367,15 @@ class APIService: ObservableObject {
             let timeRange = CMTimeRange(start: .zero, duration: asset.duration)
             do {
                 try compositionTrack.insertTimeRange(timeRange, of: track, at: insertTime)
+                
+                // 時間情報を保存
+                let timingInfo = AudioTimingInfo(
+                    dialogueIndex: idx,
+                    startTime: CMTimeGetSeconds(insertTime),
+                    duration: CMTimeGetSeconds(asset.duration)
+                )
+                saveAudioTimingInfo(timingInfo)
+                
                 insertTime = CMTimeAdd(insertTime, asset.duration)
                 print("結合に追加: index=\(idx), duration=\(CMTimeGetSeconds(asset.duration))s")
             } catch {
@@ -393,14 +430,231 @@ class APIService: ObservableObject {
     }
     
     
-    private func convertDialogueSettingsToText(_ settings: [DialogueSetting]) -> String {
-        var textContent = ""
-        for setting in settings {
-            let gender = setting.selectedGender == "男性" ? "男性" : "女性"
-            textContent += "[\(gender)]\n"
-            textContent += "\(setting.dialogueText)\n\n"
+    // コマ認識機能（画像からセリフ領域を検出）
+    func detectComicPanels(in image: UIImage, dialogueSettings: [DialogueSetting], completion: @escaping ([ComicPanel]) -> Void) {
+        isLoading = true
+        
+        // 画像をリサイズしてからBase64エンコード（サイズ削減でタイムアウト緩和）
+        func resizedJPEGData(from image: UIImage, maxDimension: CGFloat, quality: CGFloat) -> Data? {
+            let size = image.size
+            let scale = min(maxDimension / max(size.width, size.height), 1.0)
+            let targetSize = CGSize(width: size.width * scale, height: size.height * scale)
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+            let rendered = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: targetSize))
+            }
+            return rendered.jpegData(compressionQuality: quality)
         }
-        return textContent
+
+        // 長辺1280pxにリサイズ、JPEG品質0.85
+        guard let imageData = resizedJPEGData(from: image, maxDimension: 1280, quality: 0.85) else {
+            DispatchQueue.main.async {
+                self.isLoading = false
+                completion([])
+            }
+            return
+        }
+        let base64String = imageData.base64EncodedString()
+        
+        // dialogueCandidates を軽量化（最大20件・各200字）
+        let limited = dialogueSettings.prefix(20).enumerated().map { (idx, s) in
+            (id: String(format: "d_%03d", idx), text: String(s.dialogueText.prefix(200)))
+        }
+        let candidatesJSON = limited.map { item in
+            let escaped = String(reflecting: item.text)
+            return "{\"id\":\"\(item.id)\",\"text\":\(escaped)}"
+        }.joined(separator: ",\n")
+        let dialogueCandidatesBlock = "[\n\(candidatesJSON)\n]"
+        
+        // 軽量版プロンプト（utterances + norm_bbox のみ必須。JSONのみを返す）
+        let prompt = """
+        以下の「入力画像（漫画1ページ）」について、パネル（コマ）・フキダシ・セリフの位置を高精度に解析してください。
+        出力は必ず下記JSONスキーマに厳密準拠で返してください。説明文や余計なテキストは出力しないでください。
+        {"utterances":[{"norm_bbox":[x1,y1,x2,y2],"dialogue_text_id":"d_000"}]}
+        仕様：
+        - norm_bbox は [x_min/W, y_min/H, x_max/W, y_max/H]（0〜1）。
+        - dialogue_text_id は dialogueCandidates の id。最も近い内容。無い場合は null。
+        - ocr_text / confidence / reading_order は任意（省略可）。
+        
+        dialogueCandidates:
+        \(dialogueCandidatesBlock)
+        """
+        
+        let requestBody: [String: Any] = [
+            "model": "gpt-4o",
+            "messages": [[
+                "role": "user",
+                "content": [
+                    ["type": "text", "text": prompt],
+                    [
+                        "type": "image_url",
+                        "image_url": [
+                            "url": "data:image/jpeg;base64,\(base64String)"
+                        ]
+                    ]
+                ]
+            ]]
+        ]
+        
+        guard let url = URL(string: "https://api.openai.com/v1/chat/completions"),
+              let httpBody = try? JSONSerialization.data(withJSONObject: requestBody) else {
+            DispatchQueue.main.async {
+                self.isLoading = false
+                completion([])
+            }
+            return
+        }
+        
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.addValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.addValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = httpBody
+        request.timeoutInterval = 60 // タイムアウト延長
+        
+        // タイムアウト時に数回リトライ
+        let maxAttempts = 3
+        func send(attempt: Int) {
+            URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+                guard let self = self else { return }
+                
+                if let nsError = error as NSError?, nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorTimedOut, attempt < maxAttempts {
+                    let delay = pow(2.0, Double(attempt)) // 1,2,4秒
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        send(attempt: attempt + 1)
+                    }
+                    return
+                }
+                
+                DispatchQueue.main.async {
+                    self.isLoading = false
+                }
+                
+                if let error = error {
+                    print("コマ認識エラー: \(error.localizedDescription)")
+                    completion([])
+                    return
+                }
+                
+                guard let data = data,
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let choices = json["choices"] as? [[String: Any]],
+                      let message = choices.first?["message"] as? [String: Any],
+                      let content = message["content"] as? String else {
+                    completion([])
+                    return
+                }
+                
+                // JSONレスポンスをパース（新スキーマ対応）
+                let panels = self.parseComicPanels(from: content, dialogueSettings: dialogueSettings)
+                DispatchQueue.main.async {
+                    completion(panels)
+                }
+            }.resume()
+        }
+        send(attempt: 0)
+    }
+    
+    // JSONレスポンスからコマ情報をパース（新スキーマ: utterances/norm_bbox/dialogue_text_id）
+    private func parseComicPanels(from jsonString: String, dialogueSettings: [DialogueSetting]) -> [ComicPanel] {
+        // JSONの```json```ブロックを抽出（存在すれば）
+        let jsonPattern = "```json\\s*([\\s\\S]*?)\\s*```"
+        let regex = try? NSRegularExpression(pattern: jsonPattern, options: [])
+        let range = NSRange(location: 0, length: jsonString.utf16.count)
+
+        var extractedJSON = jsonString
+        if let match = regex?.firstMatch(in: jsonString, options: [], range: range),
+           let jsonRange = Range(match.range(at: 1), in: jsonString) {
+            extractedJSON = String(jsonString[jsonRange])
+        }
+
+        guard let data = extractedJSON.data(using: .utf8) else {
+            return []
+        }
+
+        // 簡易Codableモデル
+        struct ResponseRoot: Codable { let image_width: Double?; let image_height: Double?; let utterances: [Utterance]? }
+        struct Utterance: Codable {
+            let utterance_id: String?
+            let balloon_id: String?
+            let segment_index: Int?
+            let bbox: [Double]?
+            let norm_bbox: [Double]?
+            let writing_mode: String?
+            let ocr_text: String?
+            let dialogue_text_id: String?
+            let confidence: Double?
+            let reading_order: Int?
+        }
+
+        let decoder = JSONDecoder()
+        guard let root = try? decoder.decode(ResponseRoot.self, from: data) else {
+            // フォールバック: 旧スキーマ（panels配列）を試す
+            if let legacy = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let panelsArray = legacy["panels"] as? [[String: Any]] {
+                var results: [ComicPanel] = []
+                for panelData in panelsArray {
+                    guard let dialogueIndex = panelData["dialogueIndex"] as? Int,
+                          let x = panelData["x"] as? Double,
+                          let y = panelData["y"] as? Double,
+                          let width = panelData["width"] as? Double,
+                          let height = panelData["height"] as? Double else { continue }
+                    let confidence = panelData["confidence"] as? Double ?? 1.0
+                    let boundingBox = CGRect(x: x, y: y, width: width, height: height)
+                    results.append(ComicPanel(dialogueIndex: dialogueIndex, boundingBox: boundingBox, confidence: confidence))
+                }
+                return results
+            }
+            return []
+        }
+
+        let imageW = root.image_width ?? 0
+        let imageH = root.image_height ?? 0
+        let idToIndex: [String: Int] = Dictionary(uniqueKeysWithValues: dialogueSettings.enumerated().map { (idx, _) in
+            (String(format: "d_%03d", idx), idx)
+        })
+        var unusedIndices = Set(0..<dialogueSettings.count)
+
+        var results: [ComicPanel] = []
+        for u in root.utterances ?? [] {
+            // dialogue_text_id から index を取得
+            var mappedIndex: Int? = nil
+            if let id = u.dialogue_text_id, let idx = idToIndex[id] {
+                mappedIndex = idx
+            } else if let order = u.reading_order, unusedIndices.contains(order) {
+                // reading_order をそのまま index として暫定割当（未使用のみ）
+                mappedIndex = order
+            } else if let fallback = unusedIndices.sorted().first {
+                // 残っている最小の未使用 index を順次割当
+                mappedIndex = fallback
+            }
+            guard let idx = mappedIndex else { continue }
+            unusedIndices.remove(idx)
+            var xMinNorm: Double = 0
+            var yMinNorm: Double = 0
+            var xMaxNorm: Double = 0
+            var yMaxNorm: Double = 0
+
+            if let n = u.norm_bbox, n.count == 4 {
+                xMinNorm = n[0]; yMinNorm = n[1]; xMaxNorm = n[2]; yMaxNorm = n[3]
+            } else if let b = u.bbox, b.count == 4, imageW > 0, imageH > 0 {
+                xMinNorm = b[0] / imageW; yMinNorm = b[1] / imageH; xMaxNorm = b[2] / imageW; yMaxNorm = b[3] / imageH
+            } else {
+                continue
+            }
+
+            // 正規化矩形を CGRect(x, y, w, h) へ
+            let width = max(0, xMaxNorm - xMinNorm)
+            let height = max(0, yMaxNorm - yMinNorm)
+            guard width > 0, height > 0 else { continue }
+            let rect = CGRect(x: xMinNorm, y: yMinNorm, width: width, height: height)
+            let confidence = u.confidence ?? 1.0
+            results.append(ComicPanel(dialogueIndex: idx, boundingBox: rect, confidence: confidence))
+        }
+
+        return results
     }
     
     private func createTextFileAndSendToAPI(textContent: String, apiURL: String, completion: @escaping (Result<String, Error>) -> Void) {
@@ -463,5 +717,27 @@ class APIService: ObservableObject {
                 completion(.failure(NSError(domain: "APIError", code: -1, userInfo: [NSLocalizedDescriptionKey: "No audio file generated"])))
             }
         }.resume()
+    }
+    
+    // VOICEVOX スピーカーID選択（性別×年齢の6分類）
+    // 値はダミー。後で実際のIDに差し替えてください
+    private func speakerId(for setting: DialogueSetting) -> Int {
+        let gender = setting.selectedGender
+        let age = setting.selectedAge
+        if gender == "男性" {
+            switch age {
+            case "子供": return 32 // 仮ID: 男性 子供
+            case "学生": return 51 // 仮ID: 男性 学生
+            case "高齢": return 53 // 仮ID: 男性 高齢
+            default: return 21       // 仮ID: 男性 大人
+            }
+        } else {
+            switch age {
+            case "子供": return 54 // 仮ID: 女性 子供
+            case "学生": return 8 // 仮ID: 女性 学生
+            case "高齢": return 27 // 仮ID: 女性 高齢
+            default: return 20       // 仮ID: 女性 大人
+            }
+        }
     }
 }

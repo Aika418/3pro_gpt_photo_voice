@@ -34,12 +34,20 @@ extension Color {
 struct CameraView: UIViewControllerRepresentable {
     @Binding var selectedImages: [UIImage]
     @Environment(\.presentationMode) var presentationMode
+    let onImageCaptured: (() -> Void)? // 画像撮影完了時のコールバック
+    
+    init(selectedImages: Binding<[UIImage]>, onImageCaptured: (() -> Void)? = nil) {
+        self._selectedImages = selectedImages
+        self.onImageCaptured = onImageCaptured
+    }
     
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
         picker.delegate = context.coordinator
         picker.sourceType = .camera
-        picker.allowsEditing = true
+        picker.allowsEditing = false // 内蔵の正方形トリミングを無効化
+        picker.cameraDevice = .rear // 背面カメラを使用
+        picker.cameraFlashMode = .auto // フラッシュを自動に設定
         return picker
     }
     
@@ -59,6 +67,8 @@ struct CameraView: UIViewControllerRepresentable {
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey : Any]) {
             if let image = info[.editedImage] as? UIImage ?? info[.originalImage] as? UIImage {
                 parent.selectedImages.append(image)
+                // 画像撮影完了時のコールバックを実行
+                parent.onImageCaptured?()
             }
             parent.presentationMode.wrappedValue.dismiss()
         }
