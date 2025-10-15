@@ -21,14 +21,19 @@ struct CameraHomeView: View {
                         Spacer()
                         // カメラで撮影ボタン
                         Button(action: {
-                            showingCamera = true
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                showingCamera = true
+                            } else {
+                                print("カメラが利用できません")
+                            }
                         }) {
                             HStack(spacing: 16) {
                                 Image(systemName: "camera")
-                                    .font(.title2)
+                                    .udFont(.title2)
                                     .foregroundColor(.black)
                                 Text("カメラで撮影")
-                                    .font(.headline)
+                                    .udFont(.headline)
+                                    .fontWeight(.bold)
                                     .foregroundColor(.black)
                             }
                             .frame(maxWidth: .infinity)
@@ -48,10 +53,11 @@ struct CameraHomeView: View {
                                      matching: .images) {
                             HStack(spacing: 16) {
                                 Image(systemName: "folder")
-                                    .font(.title2)
+                                    .udFont(.title2)
                                     .foregroundColor(.black)
                                 Text("フォルダから画像を選択")
-                                    .font(.headline)
+                                    .udFont(.headline)
+                                    .fontWeight(.bold)
                                     .foregroundColor(.black)
                             }
                             .frame(maxWidth: .infinity)
@@ -87,7 +93,8 @@ struct CameraHomeView: View {
                     if !selectedImages.isEmpty {
                         VStack(spacing: 12) {
                             Text("選択された画像 (\(selectedImages.count)枚)")
-                                .font(.headline)
+                                .udFont(.headline)
+                                .fontWeight(.bold)
                                 .foregroundColor(.black)
                             
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -112,7 +119,7 @@ struct CameraHomeView: View {
                                                                 .frame(width: 20, height: 20)
                                                             
                                                             Text("\(index + 1)")
-                                                                .font(.caption2)
+                                                                .udFont(.caption2)
                                                                 .fontWeight(.bold)
                                                                 .foregroundColor(.white)
                                                         }
@@ -125,7 +132,8 @@ struct CameraHomeView: View {
                                             Button("削除") {
                                                 selectedImages.remove(at: index)
                                             }
-                                            .font(.caption2)
+                                            .udFont(.caption2)
+                                            .fontWeight(.bold)
                                             .foregroundColor(.red)
                                         }
                                     }
@@ -140,11 +148,12 @@ struct CameraHomeView: View {
                             ) {
                                 HStack(spacing: 8) {
                                     Text("次に進む")
-                                        .font(.headline)
+                                        .udFont(.headline)
+                                        .fontWeight(.bold)
                                         .foregroundColor(.white)
                                     
                                     Image(systemName: "arrow.right")
-                                        .font(.headline)
+                                        .udFont(.headline)
                                         .foregroundColor(.white)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -169,7 +178,14 @@ struct CameraHomeView: View {
                     }
                 }
                 .sheet(isPresented: $showingCamera) {
-                    CameraView(selectedImages: $selectedImages)
+                    CameraView(selectedImages: $selectedImages) {
+                        // カメラ撮影完了時にAI解析を開始
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            if !selectedImages.isEmpty {
+                                apiService.callOpenAIAPI(with: selectedImages, prompt: getPrompt())
+                            }
+                        }
+                    }
                 }
                 .sheet(isPresented: $showingImagePicker) {
                     ImagePicker(selectedImages: $selectedImages)
@@ -197,9 +213,11 @@ struct CameraHomeView: View {
 5. 各セリフやモノローグを話の進む順番に書き出してください。
 6. 出力は必ず以下の形式で統一してください：
 【性別を男性/女性から選択】
+【年齢を子供/大人/学生/高齢から選択】
 セリフ: 「セリフ内容」
 7. 性別がキャラクターの人物像から不明な場合は男性を選択してください。
-注意：セリフは絶対に勝手に改変せず、画像から読み取ったテキストのみを正確に表示してください。
+8. 年齢がキャラクターの人物像から不明な場合は大人を選択してください。
+9. セリフは絶対に勝手に改変せず、画像から読み取ったテキストのみを正確に表示してください。
 
 このルールに従い、私が送るテキストデータから話の順番に沿ってテキストを書き出してください。
 """

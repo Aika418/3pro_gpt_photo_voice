@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 import PhotosUI
 
@@ -6,9 +7,9 @@ import PhotosUI
 struct VoicePlaybackView: View {
     let selectedImages: [UIImage] //表示する画像配列
     let dialogueSettings: [DialogueSetting] // セリフ設定
+    let imageDialogues: [[DialogueSetting]] // 画像ごとのセリフ配列
     //再生状態・進行度・時間管理・プレイヤーを管理
-    @State private var currentPage = 1
-    @State private var totalPages = 3
+    
     @State private var isPlaying = false
     @State private var progress: Double = 0.0
     @State private var currentTime: Double = 0.0
@@ -18,6 +19,8 @@ struct VoicePlaybackView: View {
     @State private var isDownloading = false
     @State private var downloadError: String?
     
+    // 画像上のコマタップ処理は NextScreenView へ移動
+    
     @Binding var isPresented: Bool
     @Binding var parentIsPresented: Bool
     //保存時に選択状態をリセットするために親から受け取る参照
@@ -25,6 +28,7 @@ struct VoicePlaybackView: View {
     @Binding var pickerItemsBinding: [PhotosPickerItem]
     
     @StateObject private var apiService = APIService()
+    @State private var showNextScreen = false
     
     var body: some View {
         VStack(spacing: 0) {
@@ -36,19 +40,38 @@ struct VoicePlaybackView: View {
             // まずVOICEVOX APIで音声生成を試行
             generateAndSetupAudio()
         }
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button(action: {
+                    isPresented = false
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .udFont(.headline)
+                        Text("戻る")
+                            .udFont(.headline)
+                    }
+                    .foregroundColor(.blue)
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showNextScreen) {
+            NextScreenView(
+                images: selectedImages, 
+                dialogueSettings: dialogueSettings, 
+                imageDialogues: imageDialogues,
+                isPresented: $showNextScreen,
+                parentIsPresented: $parentIsPresented,
+                selectedImagesBinding: $selectedImagesBinding,
+                pickerItemsBinding: $pickerItemsBinding
+            )
+        }
     }
     
     // ページインジケーターセクション
     private var pageIndicatorSection: some View {
-        HStack {
-            Spacer()
-            Text("\(currentPage)/\(totalPages)")
-                .font(.headline)
-                .foregroundColor(.black)
-            Spacer()
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 10)
+        EmptyView()
     }
     
     // メインコンテンツセクション
@@ -66,14 +89,19 @@ struct VoicePlaybackView: View {
     
     // 漫画パネルセクション
     private var mangaPanelSection: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
-                ForEach(0..<selectedImages.count, id: \.self) { index in
-                    mangaImageCard(index: index, image: selectedImages[index])
+        GeometryReader { geo in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(0..<selectedImages.count, id: \.self) { index in
+                        mangaImageCard(index: index, image: selectedImages[index])
+                            .frame(width: geo.size.width - 40,
+                                   height: min(UIScreen.main.bounds.height * 0.58, 700))
+                    }
                 }
+                .padding(.horizontal, 20)
             }
-            .padding(.horizontal, 20)
         }
+        .frame(height: min(UIScreen.main.bounds.height * 0.58, 700))
     }
     
     // 個別の漫画画像カード
@@ -82,9 +110,10 @@ struct VoicePlaybackView: View {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 300, height: 400)
                 .cornerRadius(12)
                 .shadow(radius: 5)
+            
+            // コマのオーバーレイとタップ処理は NextScreenView に移動
             
             // ページ番号
             VStack {
@@ -96,7 +125,7 @@ struct VoicePlaybackView: View {
                             .frame(width: 30, height: 30)
                         
                         Text("\(index + 1)")
-                            .font(.caption)
+                            .udFont(.caption)
                             .fontWeight(.bold)
                             .foregroundColor(.white)
                     }
@@ -131,7 +160,7 @@ struct VoicePlaybackView: View {
             ProgressView()
                 .scaleEffect(1.2)
             Text("音声をダウンロード中...")
-                .font(.headline)
+                .udFont(.headline)
                 .foregroundColor(.gray)
         }
         .padding(.vertical, 40)
@@ -141,13 +170,13 @@ struct VoicePlaybackView: View {
     private func errorView(error: String) -> some View {
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle")
-                .font(.largeTitle)
+                .udFont(.largeTitle)
                 .foregroundColor(.red)
             Text("音声生成エラー")
-                .font(.headline)
+                .udFont(.headline)
                 .foregroundColor(.red)
             Text(error)
-                .font(.body)
+                .udFont(.body)
                 .foregroundColor(.gray)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
@@ -159,9 +188,9 @@ struct VoicePlaybackView: View {
             }) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.clockwise")
-                        .font(.headline)
+                        .udFont(.headline)
                     Text("再試行")
-                        .font(.headline)
+                        .udFont(.headline)
                         .fontWeight(.semibold)
                 }
                 .foregroundColor(.white)
@@ -184,11 +213,11 @@ struct VoicePlaybackView: View {
             // 時間表示
             HStack {
                 Text(formatTime(currentTime))
-                    .font(.caption)
+                    .udFont(.caption)
                     .foregroundColor(.gray)
                 Spacer()
                 Text(formatTime(duration))
-                    .font(.caption)
+                    .udFont(.caption)
                     .foregroundColor(.gray)
             }
             
@@ -196,19 +225,19 @@ struct VoicePlaybackView: View {
             HStack(spacing: 40) {
                 Button(action: skipBackward) {
                     Image(systemName: "gobackward.30")
-                        .font(.title2)
+                        .udFont(.title2)
                         .foregroundColor(.black)
                 }
                 
                 Button(action: togglePlayback) {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title)
+                        .udFont(.title)
                         .foregroundColor(.black)
                 }
                 
                 Button(action: skipForward) {
                     Image(systemName: "goforward.30")
-                        .font(.title2)
+                        .udFont(.title2)
                         .foregroundColor(.black)
                 }
             }
@@ -222,12 +251,12 @@ struct VoicePlaybackView: View {
             Spacer()
             HStack {
                 Spacer()
-                Button(action: saveRecording) {
+                Button(action: { showNextScreen = true }) {
                     HStack(spacing: 8) {
-                        Image(systemName: "square.and.arrow.down")
-                            .font(.headline)
-                        Text("保存")
-                            .font(.headline)
+                        Image(systemName: "arrow.right.circle.fill")
+                            .udFont(.headline)
+                        Text("次へ")
+                            .udFont(.headline)
                             .fontWeight(.semibold)
                     }
                     .foregroundColor(.white)
@@ -276,6 +305,14 @@ struct VoicePlaybackView: View {
             print("デバッグ: 無効なURL")
             downloadError = "無効なURLです"
             isDownloading = false
+            return
+        }
+
+        // file://（ローカルファイル）の場合はキャッシュを使わず直接再生
+        if url.isFileURL {
+            print("デバッグ: ローカルファイルURLのためキャッシュをスキップして直接再生します")
+            isDownloading = false
+            setupAudioPlayerFromFile(url: url)
             return
         }
         
@@ -393,6 +430,8 @@ struct VoicePlaybackView: View {
         let seconds = Int(time) % 60
         return String(format: "%d:%02d", minutes, seconds)
     }
+    
+    // コマ検出と単独セリフ再生は NextScreenView 側で実行
     
     private func saveRecording() {
         // 全ての画像とdialogueSettingsを保存

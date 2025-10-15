@@ -11,6 +11,7 @@ struct ContentView: View {
                     .tabItem {
                         Image(systemName: "camera")
                         Text("camera")
+                            .udFont(.body)
                     }
                     .tag(0)
                 
@@ -18,6 +19,7 @@ struct ContentView: View {
                     .tabItem {
                         Image(systemName: "book")
                         Text("library")
+                            .udFont(.body)
                     }
                     .tag(1)
             }
