@@ -224,7 +224,7 @@ struct VoicePlaybackView: View {
             // 再生コントロール
             HStack(spacing: 40) {
                 Button(action: skipBackward) {
-                    Image(systemName: "gobackward.30")
+                    Image(systemName: "gobackward.5")
                         .udFont(.title2)
                         .foregroundColor(.black)
                 }
@@ -236,7 +236,7 @@ struct VoicePlaybackView: View {
                 }
                 
                 Button(action: skipForward) {
-                    Image(systemName: "goforward.30")
+                    Image(systemName: "goforward.5")
                         .udFont(.title2)
                         .foregroundColor(.black)
                 }

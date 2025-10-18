@@ -24,17 +24,30 @@ struct LibraryDetailView: View {
     @State private var isDownloading = false
     @State private var downloadError: String?
     
-    // コマ検出・オーバーレイ
-    @State private var comicPanels: [ComicPanel] = []
-    @State private var isDetectingPanels = false
-    @State private var panelDetectionError: String?
-    
     // 画像切り替え用
     @State private var currentImageIndex = 0
     
-    // 画像ごとのコマ検出結果を保存
-    @State private var imageComicPanels: [[ComicPanel]] = []
-    @State private var analyzedImageIndices: Set<Int> = []
+    // 保存されたコマデータを画像ごとに分割
+    private var imageComicPanels: [[ComicPanel]] {
+        let panelsPerImage = max(1, item.comicPanels.count / max(1, images.count))
+        var result: [[ComicPanel]] = []
+        var currentIndex = 0
+        
+        for _ in 0..<images.count {
+            let endIndex = min(currentIndex + panelsPerImage, item.comicPanels.count)
+            let panels = Array(item.comicPanels[currentIndex..<endIndex])
+            result.append(panels)
+            currentIndex = endIndex
+        }
+        
+        return result
+    }
+    
+    // 現在の画像のコマデータ
+    private var comicPanels: [ComicPanel] {
+        guard currentImageIndex < imageComicPanels.count else { return [] }
+        return imageComicPanels[currentImageIndex]
+    }
     
     // 保存された画像データをUIImageに変換
     private var images: [UIImage] {
@@ -168,13 +181,10 @@ struct LibraryDetailView: View {
         }
         .padding()
         .onAppear {
-            initializeComicPanels()
-            detectComicPanelsForAllImages()
             generateAndSetupAudio()
         }
         .onChange(of: currentImageIndex) { _, newIndex in
-            // 画像切り替え時に現在の画像のコマを表示
-            updateComicPanelsForCurrentImage()
+            // 画像切り替え時は特に何もしない（comicPanelsはcomputed propertyで自動更新）
         }
     }
 
@@ -275,7 +285,7 @@ struct LibraryDetailView: View {
             // 再生コントロール
             HStack(spacing: 40) {
                 Button(action: skipBackward) {
-                    Image(systemName: "gobackward.30")
+                    Image(systemName: "gobackward.5")
                         .udFont(.title2)
                         .foregroundColor(.black)
                 }
@@ -287,7 +297,7 @@ struct LibraryDetailView: View {
                 }
                 
                 Button(action: skipForward) {
-                    Image(systemName: "goforward.30")
+                    Image(systemName: "goforward.5")
                         .udFont(.title2)
                         .foregroundColor(.black)
                 }
@@ -298,77 +308,6 @@ struct LibraryDetailView: View {
 
 }
 private extension LibraryDetailView {
-    // コマ検出結果の配列を初期化
-    func initializeComicPanels() {
-        imageComicPanels = Array(repeating: [], count: images.count)
-        analyzedImageIndices = []
-    }
-    
-    // 全ての画像のコマ検出を順次実行
-    func detectComicPanelsForAllImages() {
-        print("全画像のコマ検出を開始: \(images.count)枚")
-        
-        // 現在の画像のコマを表示
-        updateComicPanelsForCurrentImage()
-        
-        // 全ての画像に対してコマ検出を実行
-        for (index, image) in images.enumerated() {
-            // 少し遅延を入れてAPI制限を回避
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 2.0) {
-                self.detectComicPanelsForImage(at: index)
-            }
-        }
-    }
-    
-    // 指定された画像のコマ検出を実行
-    func detectComicPanelsForImage(at imageIndex: Int) {
-        guard imageIndex < images.count else { return }
-        
-        // 既に解析済みの場合はスキップ
-        if analyzedImageIndices.contains(imageIndex) {
-            print("画像 \(imageIndex + 1) は既に解析済みです")
-            return
-        }
-        
-        let image = images[imageIndex]
-        isDetectingPanels = true
-        panelDetectionError = nil
-        
-        print("画像 \(imageIndex + 1) のコマ検出を開始")
-        
-        // 現在の画像に対応するセリフのみを使用
-        let currentImageDialogues = imageIndex < imageDialogues.count ? imageDialogues[imageIndex] : []
-        apiService.detectComicPanels(in: image, dialogueSettings: currentImageDialogues) { panels in
-            DispatchQueue.main.async {
-                self.isDetectingPanels = false
-                if panels.isEmpty {
-                    self.panelDetectionError = "画像 \(imageIndex + 1) のコマ認識に失敗しました"
-                } else {
-                    // 検出結果を保存
-                    self.imageComicPanels[imageIndex] = panels
-                    self.analyzedImageIndices.insert(imageIndex)
-                    
-                    // 現在表示中の画像の場合はコマを更新
-                    if imageIndex == self.currentImageIndex {
-                        self.updateComicPanelsForCurrentImage()
-                    }
-                    
-                    print("画像 \(imageIndex + 1) のコマ認識完了: \(panels.count)個のコマを検出")
-                    for (panelIndex, panel) in panels.enumerated() {
-                        print("コマ\(panelIndex): dialogueIndex=\(panel.dialogueIndex), boundingBox=\(panel.boundingBox)")
-                    }
-                }
-            }
-        }
-    }
-    
-    // 現在の画像のコマ検出結果を表示用に更新
-    func updateComicPanelsForCurrentImage() {
-        guard currentImageIndex < imageComicPanels.count else { return }
-        comicPanels = imageComicPanels[currentImageIndex]
-        print("画像 \(currentImageIndex + 1) のコマを表示: \(comicPanels.count)個")
-    }
-    
     func playDialogue(at index: Int) {
         // 現在の画像のセリフ配列から該当するセリフを取得
         guard currentImageIndex < imageDialogues.count else { return }
