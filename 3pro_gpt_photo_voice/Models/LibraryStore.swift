@@ -77,6 +77,30 @@ struct SavedLibraryItem: Identifiable, Codable {
     var selectedAgeGroup: String?
     // 音声ファイルデータを保存
     var audioData: Data?
+    // コマ検出結果を保存
+    var comicPanels: [ComicPanel] = []
+    
+    init(
+        id: UUID,
+        dateString: String,
+        title: String,
+        thumbnailJPEGData: Data,
+        imagesJPEGData: [Data],
+        dialogueSettings: [DialogueSetting],
+        selectedAgeGroup: String? = nil,
+        audioData: Data? = nil,
+        comicPanels: [ComicPanel] = []
+    ) {
+        self.id = id
+        self.dateString = dateString
+        self.title = title
+        self.thumbnailJPEGData = thumbnailJPEGData
+        self.imagesJPEGData = imagesJPEGData
+        self.dialogueSettings = dialogueSettings
+        self.selectedAgeGroup = selectedAgeGroup
+        self.audioData = audioData
+        self.comicPanels = comicPanels
+    }
     
     // 後方互換性のための計算プロパティ
     var dialogueText: String? {
@@ -136,7 +160,8 @@ final class LibraryStore {
         title: String,
         dialogueSettings: [DialogueSetting] = [],
         selectedAgeGroup: String? = nil,
-        audioData: Data? = nil
+        audioData: Data? = nil,
+        comicPanels: [ComicPanel] = []
     ) {
         var items = load()
         let dateFormatter = DateFormatter()
@@ -156,7 +181,8 @@ final class LibraryStore {
             imagesJPEGData: imagesJPEGData,
             dialogueSettings: dialogueSettings,
             selectedAgeGroup: selectedAgeGroup,
-            audioData: audioData
+            audioData: audioData,
+            comicPanels: comicPanels
         )
         items.insert(newItem, at: 0)
         save(items)
@@ -201,7 +227,9 @@ final class LibraryStore {
                 thumbnailJPEGData: item.thumbnailJPEGData,
                 imagesJPEGData: item.imagesJPEGData,
                 dialogueSettings: newDialogueSettings,
-                selectedAgeGroup: newAgeGroup
+                selectedAgeGroup: newAgeGroup,
+                audioData: item.audioData,
+                comicPanels: item.comicPanels
             )
             items[index] = updatedItem
             save(items)

@@ -411,7 +411,8 @@ private extension NextScreenView {
             title: "コマ解析済み画像",
             dialogueSettings: dialogueSettings,
             selectedAgeGroup: nil,
-            audioData: audioData
+            audioData: audioData,
+            comicPanels: allComicPanels
         )
         
         print("ライブラリに保存完了: \(images.count)枚の画像と\(allComicPanels.count)個のコマ")
