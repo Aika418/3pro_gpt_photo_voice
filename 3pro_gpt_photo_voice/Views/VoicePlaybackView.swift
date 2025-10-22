@@ -157,9 +157,10 @@ struct VoicePlaybackView: View {
     // ダウンロード中ビュー
     private var downloadingView: some View {
         VStack(spacing: 16) {
-            ProgressView()
-                .scaleEffect(1.2)
-            Text("音声をダウンロード中...")
+            Image(systemName: "mic.fill")
+                .font(.largeTitle)
+                .foregroundColor(.blue)
+            Text("音声を解析中...")
                 .udFont(.headline)
                 .foregroundColor(.gray)
         }
@@ -275,6 +276,10 @@ struct VoicePlaybackView: View {
     private func generateAndSetupAudio() {
         print("デバッグ: generateAndSetupAudio() 開始")
         print("デバッグ: 現在のisDownloading = \(isDownloading)")
+        
+        // 音声生成開始時にローディング状態を設定
+        isDownloading = true
+        downloadError = nil
         
         // 音声生成を開始
         apiService.generateAudio(dialogueSettings: dialogueSettings) { audioURL in
