@@ -10,12 +10,8 @@ struct LibraryDetailView: View {
     
     @StateObject private var apiService = APIService()
     
-    // リスト・コマ共通の再生状態
+    // フル音声再生用の状態（音声バー用）
     @State private var audioPlayer: AVAudioPlayer?
-    @State private var isLoadingIndex: Int? = nil
-    @State private var errorMessage: String? = nil
-    
-    // 音声再生用の状態
     @State private var isPlaying = false
     @State private var progress: Double = 0.0
     @State private var currentTime: Double = 0.0
@@ -24,8 +20,10 @@ struct LibraryDetailView: View {
     @State private var isDownloading = false
     @State private var downloadError: String?
     
-    // 画像切り替え用
-    @State private var currentImageIndex = 0
+    // コマタップ用の個別音声プレイヤー（音声バーとは独立）
+    @State private var dialoguePlayer: AVAudioPlayer?
+    @State private var isLoadingIndex: Int? = nil
+    @State private var errorMessage: String? = nil
     
     // 保存されたコマデータを画像ごとに分割
     private var imageComicPanels: [[ComicPanel]] {
@@ -41,12 +39,6 @@ struct LibraryDetailView: View {
         }
         
         return result
-    }
-    
-    // 現在の画像のコマデータ
-    private var comicPanels: [ComicPanel] {
-        guard currentImageIndex < imageComicPanels.count else { return [] }
-        return imageComicPanels[currentImageIndex]
     }
     
     // 保存された画像データをUIImageに変換
@@ -72,99 +64,16 @@ struct LibraryDetailView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            // 画像切り替えナビゲーション
-            if images.count > 1 {
-                HStack {
-                    Button(action: {
-                        if currentImageIndex > 0 {
-                            withAnimation(.easeInOut) {
-                                currentImageIndex -= 1
-                            }
-                        }
-                    }) {
-                        Image(systemName: "chevron.left")
-                            .font(.title2)
-                            .foregroundColor(currentImageIndex > 0 ? .blue : .gray)
-                            .frame(width: 44, height: 44)
-                            .background(Color.gray.opacity(currentImageIndex > 0 ? 0.15 : 0.08))
-                            .clipShape(Circle())
-                    }
-                    .disabled(currentImageIndex <= 0)
-
-                    Spacer()
-
-                    Text("\(currentImageIndex + 1)/\(images.count)")
-                        .udFont(.headline)
-                        .foregroundColor(.black)
-
-                    Spacer()
-
-                    Button(action: {
-                        if currentImageIndex < images.count - 1 {
-                            withAnimation(.easeInOut) {
-                                currentImageIndex += 1
-                            }
-                        }
-                    }) {
-                        Image(systemName: "chevron.right")
-                            .font(.title2)
-                            .foregroundColor(currentImageIndex < images.count - 1 ? .blue : .gray)
-                            .frame(width: 44, height: 44)
-                            .background(Color.gray.opacity(currentImageIndex < images.count - 1 ? 0.15 : 0.08))
-                            .clipShape(Circle())
-                    }
-                    .disabled(currentImageIndex >= images.count - 1)
-                }
-                .padding(.horizontal, 20)
-            }
-
-            GeometryReader { outer in
-                if currentImageIndex < images.count {
-                    ZStack {
-                        Image(uiImage: images[currentImageIndex])
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: outer.size.width - 40,
-                                   height: min(UIScreen.main.bounds.height * 0.58, 700))
-                            .cornerRadius(12)
-                            .shadow(radius: 5)
-
-                        // コマオーバーレイ（Buttonを使用）
-                        ZStack {
-                            ForEach(comicPanels.indices, id: \.self) { index in
-                                let panel = comicPanels[index]
-                                let rect = CGRect(
-                                    x: panel.boundingBox.minX * (outer.size.width - 40),
-                                    y: panel.boundingBox.minY * min(UIScreen.main.bounds.height * 0.58, 700),
-                                    width: panel.boundingBox.width * (outer.size.width - 40),
-                                    height: panel.boundingBox.height * min(UIScreen.main.bounds.height * 0.58, 700)
-                                )
-
-                                Button(action: {
-                                    print("タップされたコマ: index=\(index), dialogueIndex=\(panel.dialogueIndex), rect=\(rect)")
-                                    playDialogue(at: panel.dialogueIndex)
-                                }) {
-                                    // 再生ボタンのみ表示（枠なし）
-                                    Group {
-                                        if isLoadingIndex == panel.dialogueIndex {
-                                            ProgressView()
-                                                .scaleEffect(0.8)
-                                                .foregroundColor(.blue.opacity(0.8))
-                                        } else {
-                                            Image(systemName: "play.circle.fill")
-                                                .font(.title2)
-                                                .foregroundColor(.blue.opacity(0.8))
-                                        }
-                                    }
-                                    .frame(width: max(rect.width, 1), height: max(rect.height, 1))
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                                .position(x: rect.midX, y: rect.midY)
-                            }
+            // 画像表示（横スクロール方式）
+            GeometryReader { geo in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        ForEach(0..<images.count, id: \.self) { index in
+                            imageCard(index: index, image: images[index], geo: geo)
+                                .frame(width: geo.size.width - 40,
+                                       height: min(UIScreen.main.bounds.height * 0.58, 700))
                         }
                     }
-                    .frame(width: outer.size.width - 40,
-                           height: min(UIScreen.main.bounds.height * 0.58, 700))
                     .padding(.horizontal, 20)
                 }
             }
@@ -182,9 +91,6 @@ struct LibraryDetailView: View {
         .padding()
         .onAppear {
             generateAndSetupAudio()
-        }
-        .onChange(of: currentImageIndex) { _, newIndex in
-            // 画像切り替え時は特に何もしない（comicPanelsはcomputed propertyで自動更新）
         }
     }
 
@@ -308,16 +214,63 @@ struct LibraryDetailView: View {
 
 }
 private extension LibraryDetailView {
-    func playDialogue(at index: Int) {
-        // 現在の画像のセリフ配列から該当するセリフを取得
-        guard currentImageIndex < imageDialogues.count else { return }
-        let currentImageDialogues = imageDialogues[currentImageIndex]
+    // 個別画像カード（コマオーバーレイ付き）
+    func imageCard(index: Int, image: UIImage, geo: GeometryProxy) -> some View {
+        ZStack {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .cornerRadius(12)
+                .shadow(radius: 5)
+                .id(index)
+            
+            // コマオーバーレイ（Buttonを使用）
+            ZStack {
+                if imageComicPanels.indices.contains(index) {
+                    ForEach(imageComicPanels[index].indices, id: \.self) { panelIndex in
+                        let panel = imageComicPanels[index][panelIndex]
+                        let rect = CGRect(
+                            x: panel.boundingBox.minX * (geo.size.width - 40),
+                            y: panel.boundingBox.minY * min(UIScreen.main.bounds.height * 0.58, 700),
+                            width: panel.boundingBox.width * (geo.size.width - 40),
+                            height: panel.boundingBox.height * min(UIScreen.main.bounds.height * 0.58, 700)
+                        )
+
+                        Button(action: {
+                            print("タップされたコマ: imageIndex=\(index), panelIndex=\(panelIndex), dialogueIndex=\(panel.dialogueIndex), rect=\(rect)")
+                            playDialogue(at: panel.dialogueIndex, imageIndex: index)
+                        }) {
+                            // 再生ボタンのみ表示（枠なし）
+                            Group {
+                                if isLoadingIndex == panel.dialogueIndex {
+                                    ProgressView()
+                                        .scaleEffect(0.8)
+                                        .foregroundColor(.blue.opacity(0.8))
+                                } else {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.title2)
+                                        .foregroundColor(.blue.opacity(0.8))
+                                }
+                            }
+                            .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .position(x: rect.midX, y: rect.midY)
+                    }
+                }
+            }
+        }
+    }
+    func playDialogue(at index: Int, imageIndex: Int) {
+        // 指定された画像のセリフ配列から該当するセリフを取得
+        guard imageIndex < imageDialogues.count else { return }
+        let currentImageDialogues = imageDialogues[imageIndex]
         guard index < currentImageDialogues.count else { return }
         
         let setting = currentImageDialogues[index]
         isLoadingIndex = index
         errorMessage = nil
-        audioPlayer?.stop()
+        dialoguePlayer?.stop()
         
         let apiKey = "k7Q-67K2r566059"
         let baseURL = "https://deprecatedapis.tts.quest/v2/voicevox/audio/"
@@ -351,9 +304,9 @@ private extension LibraryDetailView {
             }
             DispatchQueue.main.async {
                 do {
-                    self.audioPlayer = try AVAudioPlayer(data: data)
-                    self.audioPlayer?.prepareToPlay()
-                    self.audioPlayer?.play()
+                    self.dialoguePlayer = try AVAudioPlayer(data: data)
+                    self.dialoguePlayer?.prepareToPlay()
+                    self.dialoguePlayer?.play()
                 } catch {
                     self.errorMessage = "音声再生に失敗しました"
                 }

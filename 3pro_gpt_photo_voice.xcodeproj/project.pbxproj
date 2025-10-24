@@ -410,6 +410,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "-pro-gpt-photo-voice-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = YOMiVO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "このアプリは漫画の画像を撮影するためにカメラを使用します。";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "このアプリは画像を選択するためにフォトライブラリにアクセスします。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -422,7 +423,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "app.shioiri.aikas.-pro-gpt-photo-voice";
+				PRODUCT_BUNDLE_IDENTIFIER = app.shioiri.aika.progptphotov;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -441,6 +442,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "-pro-gpt-photo-voice-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = YOMiVO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "このアプリは漫画の画像を撮影するためにカメラを使用します。";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "このアプリは画像を選択するためにフォトライブラリにアクセスします。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -453,7 +455,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "app.shioiri.aikas.-pro-gpt-photo-voice";
+				PRODUCT_BUNDLE_IDENTIFIER = app.shioiri.aika.progptphotov;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;

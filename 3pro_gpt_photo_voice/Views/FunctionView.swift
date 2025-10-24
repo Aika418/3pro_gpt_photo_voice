@@ -1,12 +1,12 @@
 import SwiftUI
 import PhotosUI
-import UIKit 
+import UIKit
 
 // 機能画面（画像表示＋セリフ編集＋設定）
 struct FunctionView: View {
     @State private var selectedImages: [UIImage] = []
     @State private var currentImageIndex = 0
-    @State private var selectedAgeGroup: String = "子供" 
+    @State private var selectedAgeGroup: String = "子供"
     @State private var dialogueSettings: [DialogueSetting] = [] // 表示・音声用のフラット配列
     @State private var imageDialogues: [[DialogueSetting]] = [] // 画像ごとのセリフ配列
     @State private var showingVoicePlayback = false
@@ -18,8 +18,10 @@ struct FunctionView: View {
     @State private var responsesReceived: Int = 0 // 受信した解析レスポンス数
     @State private var hasCreatedTextOnce: Bool = false // text.txtを一度だけ生成するフラグ
     @State private var showVoiceButton: Bool = false // 音声化ボタンの表示制御
-    @State private var isKeyboardVisible: Bool = false // キーボード表示状態
+    @State private var generatedAudioURL: String? // 生成済み音声ファイルのURL
     @State private var editingTexts: [UUID: String] = [:] // TextEditor用の編集中テキスト（IME安定化）
+    @State private var isWaitingForProcessing = false // セリフ解析・音声生成待機中
+    @State private var isKeyboardVisible = false
     
     @Binding var isPresented: Bool
     @Binding var selectedImagesBinding: [UIImage]
@@ -54,7 +56,16 @@ struct FunctionView: View {
         .background(Color.white)
         .background(
             NavigationLink(
-                destination: VoicePlaybackView(selectedImages: selectedImages, dialogueSettings: dialogueSettings, imageDialogues: imageDialogues, isPresented: $showingVoicePlayback, parentIsPresented: $isPresented, selectedImagesBinding: $selectedImagesBinding, pickerItemsBinding: $pickerItemsBinding),
+                destination: VoicePlaybackView(
+                    selectedImages: selectedImages,
+                    dialogueSettings: dialogueSettings,
+                    imageDialogues: imageDialogues,
+                    preGeneratedAudioURL: generatedAudioURL,
+                    isPresented: $showingVoicePlayback,
+                    parentIsPresented: $isPresented,
+                    selectedImagesBinding: $selectedImagesBinding,
+                    pickerItemsBinding: $pickerItemsBinding
+                ),
                 isActive: $showingVoicePlayback
             ) {
                 EmptyView()
@@ -79,19 +90,13 @@ struct FunctionView: View {
                 startAutomaticAnalysisForAllImages()
             }
         }
-        .alert("テキストファイル作成", isPresented: $showingTextFileAlert) {
+        .alert("セリフ確定", isPresented: $showingTextFileAlert) {
             Button("OK") { }
         } message: {
             Text(textFileAlertMessage)
         }
         .onChange(of: currentImageIndex) { _, newIndex in
-            // 画像切替時、その画像のセリフが未生成なら解析
-            guard !selectedImages.isEmpty, newIndex < selectedImages.count else { return }
-            
-            // セリフ設定を保持し、リセットしない
-            // 画像切り替えとAI解析は独立して動作する
-            print("デバッグ: 画像切り替え - インデックス: \(newIndex)")
-            print("デバッグ: 現在のセリフ数: \(dialogueSettings.count)")
+            // 横スクロール方式では画像切り替え処理は不要
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             isKeyboardVisible = true
@@ -122,79 +127,55 @@ struct FunctionView: View {
         Group {
             if !selectedImages.isEmpty {
                 VStack(spacing: 16) {
-                    // 画像表示＋ナビゲーション（矢印を画像の上に表示）
-                    VStack(spacing: 8) {
-                        // ナビゲーションバー（上）
-                        HStack {
-                            Button(action: {
-                                if currentImageIndex > 0 {
-                                    withAnimation(.easeInOut) {
-                                        currentImageIndex -= 1
-                                    }
+                    // 画像表示（横スクロール方式）
+                    GeometryReader { geo in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 16) {
+                                ForEach(0..<selectedImages.count, id: \.self) { index in
+                                    imageCard(index: index, image: selectedImages[index])
+                                        .frame(width: geo.size.width - 40,
+                                               height: min(UIScreen.main.bounds.height * 0.58, 700))
                                 }
-                            }) {
-                                Image(systemName: "chevron.left")
-                                    .udFont(.title2)
-                                    .foregroundColor(currentImageIndex > 0 ? .blue : .gray)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.gray.opacity(currentImageIndex > 0 ? 0.15 : 0.08))
-                                    .clipShape(Circle())
                             }
-                            .disabled(currentImageIndex <= 0)
-
-                            Spacer()
-
-                            Button(action: {
-                                if currentImageIndex < selectedImages.count - 1 {
-                                    withAnimation(.easeInOut) {
-                                        currentImageIndex += 1
-                                    }
-                                }
-                            }) {
-                                Image(systemName: "chevron.right")
-                                    .udFont(.title2)
-                                    .foregroundColor(currentImageIndex < selectedImages.count - 1 ? .blue : .gray)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.gray.opacity(currentImageIndex < selectedImages.count - 1 ? 0.15 : 0.08))
-                                    .clipShape(Circle())
-                            }
-                            .disabled(currentImageIndex >= selectedImages.count - 1)
-                        }
-                        .padding(.horizontal, 8)
-
-                        // 画像（フル幅・縮まない）
-                        ZStack {
-                            GeometryReader { geo in
-                                Image(uiImage: selectedImages[currentImageIndex])
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: geo.size.width) // full available width
-                                    .cornerRadius(12)
-                                    .shadow(radius: 5)
-                                    .id(currentImageIndex)
-                            }
-
-                            // 画像番号バッジ（右上）
-                            VStack {
-                                HStack {
-                                    Spacer()
-                                    ZStack {
-                                        Circle()
-                                            .fill(Color.blue)
-                                            .frame(width: 30, height: 30)
-                                        Text("\(currentImageIndex + 1)/\(selectedImages.count)")
-                                            .udFont(.caption)
-                                            .fontWeight(.bold)
-                                            .foregroundColor(.white)
-                                    }
-                                    .padding(8)
-                                }
-                                Spacer()
-                            }
+                            .padding(.horizontal, 20)
                         }
                     }
-                    // overall height for the image area + nav bar（キーボード表示時は縮小）
-                    .frame(height: isKeyboardVisible ? min(UIScreen.main.bounds.height * 0.3, 300) : min(UIScreen.main.bounds.height * 0.58, 700))
+                    .frame(height: min(UIScreen.main.bounds.height * 0.58, 700))
+                    
+                    // 音声作成ボタン（画像の下、セリフ解析中のみ表示）
+                    if dialogueSettings.isEmpty && apiService.isLoading {
+                        let _ = print("デバッグ: 新しく追加したボタンを表示します - dialogueSettings.isEmpty: \(dialogueSettings.isEmpty), apiService.isLoading: \(apiService.isLoading)")
+                        VStack(spacing: 12) {
+                            Button(action: {
+                                print("デバッグ: 新しく追加したボタンが押されました")
+                                print("デバッグ: 現在のisWaitingForProcessing = \(isWaitingForProcessing)")
+                                // セリフ解析を完了してからVoicePlaybackViewに遷移
+                                isWaitingForProcessing = true
+                                print("デバッグ: isWaitingForProcessingをtrueに設定しました")
+                                waitForAnalysisCompletion()
+                            }) {
+                                HStack(spacing: 8) {
+                                    if apiService.isGeneratingAudio || isWaitingForProcessing {
+                                        ProgressView()
+                                            .scaleEffect(0.8)
+                                            .foregroundColor(.white)
+                                    } else {
+                                        Image(systemName: "mic.fill")
+                                            .foregroundColor(.white)
+                                    }
+                                    Text(isWaitingForProcessing ? "全画像解析中..." : "音声を作成")
+                                        .foregroundColor(.white)
+                                        .udFont(.headline)
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 12)
+                                .background((apiService.isGeneratingAudio || isWaitingForProcessing) ? Color.gray : Color.blue)
+                                .cornerRadius(25)
+                            }
+                            .disabled(apiService.isGeneratingAudio || isWaitingForProcessing)
+                        }
+                        .padding(.top, 16)
+                    }
                 }
                 .padding(.horizontal, 20)
             } else {
@@ -217,12 +198,24 @@ struct FunctionView: View {
         }
     }
     
+    // 個別画像カード
+    private func imageCard(index: Int, image: UIImage) -> some View {
+        ZStack {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .cornerRadius(12)
+                .shadow(radius: 5)
+                .id(index)
+        }
+    }
+    
     // セリフ表示セクション
     private var dialogueSections: some View {
         Group {
             if !selectedImages.isEmpty {
-                // 現在の画像に対応するセリフを表示
-                dialogueSectionForCurrentImage()
+                // 全画像のセリフを表示
+                dialogueSectionForAllImages()
             } else {
                 // 画像が選択されていない場合の表示
                 VStack(alignment: .leading, spacing: 12) {
@@ -244,12 +237,16 @@ struct FunctionView: View {
         }
     }
     
-    // 現在の画像に対応するセリフセクション
-    private func dialogueSectionForCurrentImage() -> some View {
+    // 全画像のセリフセクション
+    private func dialogueSectionForAllImages() -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !dialogueSettings.isEmpty {
+            if !dialogueSettings.isEmpty && !isWaitingForProcessing {
                 dialogueListSection
-            } else {
+            } else if isWaitingForProcessing {
+                // 処理中はセリフリストを非表示にして、処理中メッセージを表示
+                processingDialogueSection
+            } else if !isWaitingForProcessing {
+                // 通常のローディングセクション（処理中でない場合のみ表示）
                 loadingDialogueSection
             }
         }
@@ -420,6 +417,23 @@ struct FunctionView: View {
         }
     }
     
+    // 処理中セクション
+    private var processingDialogueSection: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "text.bubble")
+                .font(.largeTitle)
+                .foregroundColor(.blue)
+            Text("全画像を解析中...")
+                .udFont(.headline)
+                .foregroundColor(.blue)
+            Text("全ての画像からセリフを抽出しています")
+                .udFont(.body)
+                .foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+            }
+        .padding(.vertical, 40)
+    }
+    
     // ローディングセクション
     private var loadingDialogueSection: some View {
         VStack(spacing: 16) {
@@ -554,43 +568,41 @@ struct FunctionView: View {
     // ローディングステータスセクション
     private var loadingStatusSection: some View {
         Group {
-            if apiService.isLoading {
-                HStack {
-                    ProgressView()
-                    Text("AI解析中...")
-                        .foregroundColor(.gray)
-                }
-                .padding(.vertical, 10)
-            }
+            // AI解析中のテキストとアニメーションを削除
         }
     }
     
     // 音声ボタンセクション
     private var voiceButtonSection: some View {
         VStack(spacing: 16) {
-            // txtファイル作成ボタン
-            HStack {
-                Spacer()
-                Button(action: {
-                    createCombinedTextFile()
-                }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "doc.text")
-                            .foregroundColor(.white)
-                        Text("txtファイル作成")
-                            .foregroundColor(.white)
-                            .udFont(.headline)
+            // txtファイル作成ボタン（セリフリストが表示されるまで非表示）
+            if !isWaitingForProcessing && !dialogueSettings.isEmpty {
+                let _ = print("デバッグ: セリフを確定するボタンを表示します - isWaitingForProcessing: \(isWaitingForProcessing), dialogueSettings.count: \(dialogueSettings.count)")
+                HStack {
+                    Spacer()
+                    Button(action: {
+                        createCombinedTextFile()
+                    }) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc.text")
+                                .foregroundColor(.white)
+                            Text("セリフを確定する")
+                                .foregroundColor(.white)
+                                .udFont(.headline)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .background(Color.green)
+                        .cornerRadius(25)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .background(Color.green)
-                    .cornerRadius(25)
+                    .disabled(!hasAnyDialogues())
                 }
-                .disabled(!hasAnyDialogues())
+            } else {
+                let _ = print("デバッグ: セリフを確定するボタンを非表示にします - isWaitingForProcessing: \(isWaitingForProcessing), dialogueSettings.isEmpty: \(dialogueSettings.isEmpty)")
             }
             
-            // 音声生成ボタン（txtファイル作成後に表示）
-            if showVoiceButton {
+            // 音声生成ボタン（txtファイル作成後に表示、処理中は非表示）
+            if showVoiceButton && !isWaitingForProcessing {
                 HStack {
                     Spacer()
                     Button(action: {
@@ -837,6 +849,38 @@ struct FunctionView: View {
         return !dialogueSettings.isEmpty
     }
     
+    // セリフ解析完了を待ってからVoicePlaybackViewに遷移
+    private func waitForAnalysisCompletion() {
+        print("デバッグ: セリフ解析完了を待機中...")
+        
+        // 既にセリフが解析済みの場合は即座に遷移
+        if !dialogueSettings.isEmpty {
+            print("デバッグ: セリフが既に解析済み、VoicePlaybackViewに遷移")
+            isWaitingForProcessing = false
+            showingVoicePlayback = true
+            return
+        }
+        
+        // 全画像の解析完了を監視
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
+            print("デバッグ: 解析完了チェック中... dialogueSettings.count = \(self.dialogueSettings.count)")
+            print("デバッグ: completedImageIndices = \(self.completedImageIndices.sorted())")
+            print("デバッグ: selectedImages.count = \(self.selectedImages.count)")
+            
+            // 全画像の解析が完了したかチェック
+            let allImagesAnalyzed = self.completedImageIndices.count == self.selectedImages.count && !self.selectedImages.isEmpty
+            
+            if allImagesAnalyzed && !self.dialogueSettings.isEmpty {
+                timer.invalidate()
+                print("デバッグ: 全画像の解析完了、VoicePlaybackViewに遷移")
+                DispatchQueue.main.async {
+                    self.isWaitingForProcessing = false
+                    self.showingVoicePlayback = true
+                }
+            }
+        }
+    }
+    
     private func createCombinedTextFile() {
         print("デバッグ: createCombinedTextFile() が呼ばれました")
         
@@ -859,7 +903,7 @@ struct FunctionView: View {
             // 成功アラートを表示
             DispatchQueue.main.async {
                 print("デバッグ: アラートを表示しようとしています")
-                self.textFileAlertMessage = "全\(dialogueSettings.count)個のセリフをまとめた\ntext.txtファイルが作成されました！\n\n\(textFileURL.path)"
+                self.textFileAlertMessage = "セリフを確定しました"
                 self.showingTextFileAlert = true
                 // txtファイル作成後に音声化ボタンを表示
                 self.showVoiceButton = true

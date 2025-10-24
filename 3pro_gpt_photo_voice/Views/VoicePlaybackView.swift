@@ -1,13 +1,16 @@
 import SwiftUI
-import UIKit
 import AVFoundation
 import PhotosUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 //音声再生画面
 struct VoicePlaybackView: View {
     let selectedImages: [UIImage] //表示する画像配列
     let dialogueSettings: [DialogueSetting] // セリフ設定
     let imageDialogues: [[DialogueSetting]] // 画像ごとのセリフ配列
+    let preGeneratedAudioURL: String? // 事前生成済み音声ファイルのURL
     //再生状態・進行度・時間管理・プレイヤーを管理
     
     @State private var isPlaying = false
@@ -30,6 +33,9 @@ struct VoicePlaybackView: View {
     @StateObject private var apiService = APIService()
     @State private var showNextScreen = false
     
+    // NavigationLinkで遷移した場合の戻る処理用
+    @Environment(\.presentationMode) var presentationMode
+    
     var body: some View {
         VStack(spacing: 0) {
             pageIndicatorSection
@@ -37,14 +43,24 @@ struct VoicePlaybackView: View {
         }
         .background(Color.white)
         .onAppear {
-            // まずVOICEVOX APIで音声生成を試行
-            generateAndSetupAudio()
+            // 事前生成済み音声ファイルがある場合はそれを使用
+            if let preGeneratedURL = preGeneratedAudioURL {
+                print("デバッグ: VoicePlaybackView - 事前生成済み音声ファイルを使用: \(preGeneratedURL)")
+                audioURL = preGeneratedURL
+                downloadAndSetupAudio(audioURL: preGeneratedURL)
+            } else if audioURL == nil && audioPlayer == nil {
+                print("デバッグ: VoicePlaybackView - 音声ファイルが存在しないため生成を開始")
+                generateAndSetupAudio()
+            } else {
+                print("デバッグ: VoicePlaybackView - 既に音声ファイルが存在するため再生成をスキップ")
+            }
         }
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button(action: {
-                    isPresented = false
+                    // NavigationLinkで遷移した場合はpresentationModeを使用
+                    presentationMode.wrappedValue.dismiss()
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
@@ -114,25 +130,6 @@ struct VoicePlaybackView: View {
                 .shadow(radius: 5)
             
             // コマのオーバーレイとタップ処理は NextScreenView に移動
-            
-            // ページ番号
-            VStack {
-                HStack {
-                    Spacer()
-                    ZStack {
-                        Circle()
-                            .fill(Color.blue)
-                            .frame(width: 30, height: 30)
-                        
-                        Text("\(index + 1)")
-                            .udFont(.caption)
-                            .fontWeight(.bold)
-                            .foregroundColor(.white)
-                    }
-                    .padding(8)
-                }
-                Spacer()
-            }
         }
     }
     
@@ -160,7 +157,7 @@ struct VoicePlaybackView: View {
             Image(systemName: "mic.fill")
                 .font(.largeTitle)
                 .foregroundColor(.blue)
-            Text("音声を解析中...")
+            Text("音声を生成中...")
                 .udFont(.headline)
                 .foregroundColor(.gray)
         }
@@ -252,22 +249,29 @@ struct VoicePlaybackView: View {
             Spacer()
             HStack {
                 Spacer()
-                Button(action: { showNextScreen = true }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.right.circle.fill")
-                            .udFont(.headline)
-                        Text("次へ")
-                            .udFont(.headline)
-                            .fontWeight(.semibold)
+                // 音声が生成完了した場合のみ「次へ」ボタンを表示
+                if !isDownloading && downloadError == nil && (audioURL != nil || audioPlayer != nil) {
+                    Button(action: { 
+                        // 音声を停止してから次の画面に遷移
+                        stopAudio()
+                        showNextScreen = true 
+                    }) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.right.circle.fill")
+                                .udFont(.headline)
+                            Text("次へ")
+                                .udFont(.headline)
+                                .fontWeight(.semibold)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .background(Color.blue)
+                        .cornerRadius(25)
                     }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(Color.blue)
-                    .cornerRadius(25)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 20)
                 }
-                .padding(.trailing, 20)
-                .padding(.bottom, 20)
             }
         }
     }
@@ -415,6 +419,15 @@ struct VoicePlaybackView: View {
             audioPlayer?.play()
         }
         isPlaying.toggle()
+    }
+    
+    // 音声を完全に停止する
+    private func stopAudio() {
+        audioPlayer?.stop()
+        audioPlayer?.currentTime = 0.0
+        isPlaying = false
+        currentTime = 0.0
+        progress = 0.0
     }
     
     private func skipForward() {

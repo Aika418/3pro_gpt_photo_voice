@@ -24,12 +24,8 @@ struct NextScreenView: View {
     @State private var errorMessage: String? = nil
     
     // コマ検出・オーバーレイ
-    @State private var comicPanels: [ComicPanel] = []
     @State private var isDetectingPanels = false
     @State private var panelDetectionError: String?
-    
-    // 画像切り替え用
-    @State private var currentImageIndex = 0
     
     // 画像ごとのコマ検出結果を保存
     @State private var imageComicPanels: [[ComicPanel]] = []
@@ -37,99 +33,38 @@ struct NextScreenView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            // 画像切り替えナビゲーション
-            if images.count > 1 {
-                HStack {
-                    Button(action: {
-                        if currentImageIndex > 0 {
-                            withAnimation(.easeInOut) {
-                                currentImageIndex -= 1
-                            }
-                        }
-                    }) {
+            // 戻るボタン（画面内、上部、大きめ）
+            HStack {
+                Button(action: {
+                    isPresented = false
+                }) {
+                    HStack(spacing: 6) {
                         Image(systemName: "chevron.left")
                             .font(.title2)
-                            .foregroundColor(currentImageIndex > 0 ? .blue : .gray)
-                            .frame(width: 44, height: 44)
-                            .background(Color.gray.opacity(currentImageIndex > 0 ? 0.15 : 0.08))
-                            .clipShape(Circle())
+                        Text("戻る")
+                            .udFont(.headline)
+                            .fontWeight(.semibold)
                     }
-                    .disabled(currentImageIndex <= 0)
-
-                    Spacer()
-
-                    Text("\(currentImageIndex + 1)/\(images.count)")
-                        .udFont(.headline)
-                        .foregroundColor(.black)
-
-                    Spacer()
-
-                    Button(action: {
-                        if currentImageIndex < images.count - 1 {
-                            withAnimation(.easeInOut) {
-                                currentImageIndex += 1
-                            }
-                        }
-                    }) {
-                        Image(systemName: "chevron.right")
-                            .font(.title2)
-                            .foregroundColor(currentImageIndex < images.count - 1 ? .blue : .gray)
-                            .frame(width: 44, height: 44)
-                            .background(Color.gray.opacity(currentImageIndex < images.count - 1 ? 0.15 : 0.08))
-                            .clipShape(Circle())
-                    }
-                    .disabled(currentImageIndex >= images.count - 1)
+                    .foregroundColor(.blue)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .cornerRadius(20)
                 }
-                .padding(.horizontal, 20)
+                Spacer()
             }
-
-            GeometryReader { outer in
-                if currentImageIndex < images.count {
-                    ZStack {
-                        Image(uiImage: images[currentImageIndex])
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: outer.size.width - 40,
-                                   height: min(UIScreen.main.bounds.height * 0.58, 700))
-                            .cornerRadius(12)
-                            .shadow(radius: 5)
-
-                        // コマオーバーレイ（Buttonを使用）
-                        ZStack {
-                            ForEach(comicPanels.indices, id: \.self) { index in
-                                let panel = comicPanels[index]
-                                let rect = CGRect(
-                                    x: panel.boundingBox.minX * (outer.size.width - 40),
-                                    y: panel.boundingBox.minY * min(UIScreen.main.bounds.height * 0.58, 700),
-                                    width: panel.boundingBox.width * (outer.size.width - 40),
-                                    height: panel.boundingBox.height * min(UIScreen.main.bounds.height * 0.58, 700)
-                                )
-
-                                Button(action: {
-                                    print("タップされたコマ: index=\(index), dialogueIndex=\(panel.dialogueIndex), rect=\(rect)")
-                                    playDialogue(at: panel.dialogueIndex)
-                                }) {
-                                    // 再生ボタンのみ表示（枠なし）
-                                    Group {
-                                        if isLoadingIndex == panel.dialogueIndex {
-                                            ProgressView()
-                                                .scaleEffect(0.8)
-                                                .foregroundColor(.blue.opacity(0.8))
-                                        } else {
-                                            Image(systemName: "play.circle.fill")
-                                                .font(.title2)
-                                                .foregroundColor(.blue.opacity(0.8))
-                                        }
-                                    }
-                                    .frame(width: max(rect.width, 1), height: max(rect.height, 1))
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                                .position(x: rect.midX, y: rect.midY)
-                            }
+            .padding(.horizontal, 20)
+            .padding(.top, 5)
+            
+            // 画像表示（横スクロール方式）
+            GeometryReader { geo in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        ForEach(0..<images.count, id: \.self) { index in
+                            imageCard(index: index, image: images[index], geo: geo)
+                                .frame(width: geo.size.width - 40,
+                                       height: min(UIScreen.main.bounds.height * 0.58, 700))
                         }
                     }
-                    .frame(width: outer.size.width - 40,
-                           height: min(UIScreen.main.bounds.height * 0.58, 700))
                     .padding(.horizontal, 20)
                 }
             }
@@ -163,19 +98,15 @@ struct NextScreenView: View {
             initializeComicPanels()
             detectComicPanelsForAllImages()
         }
-        .onChange(of: currentImageIndex) { _, newIndex in
-            // 画像切り替え時に現在の画像のコマを表示
-            updateComicPanelsForCurrentImage()
-        }
     }
 }
 
 #Preview {
     NextScreenView(
-        images: [], 
-        dialogueSettings: [], 
-        imageDialogues: [], 
-        isPresented: Binding.constant(false), 
+        images: [],
+        dialogueSettings: [],
+        imageDialogues: [],
+        isPresented: Binding.constant(false),
         parentIsPresented: Binding.constant(false),
         selectedImagesBinding: Binding.constant([]),
         pickerItemsBinding: Binding.constant([])
@@ -183,6 +114,53 @@ struct NextScreenView: View {
 }
 
 private extension NextScreenView {
+    // 個別画像カード（コマオーバーレイ付き）
+    func imageCard(index: Int, image: UIImage, geo: GeometryProxy) -> some View {
+        ZStack {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .cornerRadius(12)
+                .shadow(radius: 5)
+                .id(index)
+            
+            // コマオーバーレイ（Buttonを使用）
+            ZStack {
+                if imageComicPanels.indices.contains(index) {
+                    ForEach(imageComicPanels[index].indices, id: \.self) { panelIndex in
+                        let panel = imageComicPanels[index][panelIndex]
+                        let rect = CGRect(
+                            x: panel.boundingBox.minX * (geo.size.width - 40),
+                            y: panel.boundingBox.minY * min(UIScreen.main.bounds.height * 0.58, 700),
+                            width: panel.boundingBox.width * (geo.size.width - 40),
+                            height: panel.boundingBox.height * min(UIScreen.main.bounds.height * 0.58, 700)
+                        )
+
+                        Button(action: {
+                            print("タップされたコマ: imageIndex=\(index), panelIndex=\(panelIndex), dialogueIndex=\(panel.dialogueIndex), rect=\(rect)")
+                            playDialogue(at: panel.dialogueIndex, imageIndex: index)
+                        }) {
+                            // 再生ボタンのみ表示（枠なし）
+                            Group {
+                                if isLoadingIndex == panel.dialogueIndex {
+                                    ProgressView()
+                                        .scaleEffect(0.8)
+                                        .foregroundColor(.blue.opacity(0.8))
+                                } else {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.title2)
+                                        .foregroundColor(.blue.opacity(0.8))
+                                }
+                            }
+                            .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .position(x: rect.midX, y: rect.midY)
+                    }
+                }
+            }
+        }
+    }
     // コマ検出結果の配列を初期化
     func initializeComicPanels() {
         imageComicPanels = Array(repeating: [], count: images.count)
@@ -192,9 +170,6 @@ private extension NextScreenView {
     // 全ての画像のコマ検出を順次実行
     func detectComicPanelsForAllImages() {
         print("全画像のコマ検出を開始: \(images.count)枚")
-        
-        // 現在の画像のコマを表示
-        updateComicPanelsForCurrentImage()
         
         // 全ての画像に対してコマ検出を実行
         for (index, image) in images.enumerated() {
@@ -233,11 +208,6 @@ private extension NextScreenView {
                     self.imageComicPanels[imageIndex] = panels
                     self.analyzedImageIndices.insert(imageIndex)
                     
-                    // 現在表示中の画像の場合はコマを更新
-                    if imageIndex == self.currentImageIndex {
-                        self.updateComicPanelsForCurrentImage()
-                    }
-                    
                     print("画像 \(imageIndex + 1) のコマ認識完了: \(panels.count)個のコマを検出")
                     for (panelIndex, panel) in panels.enumerated() {
                         print("コマ\(panelIndex): dialogueIndex=\(panel.dialogueIndex), boundingBox=\(panel.boundingBox)")
@@ -247,17 +217,11 @@ private extension NextScreenView {
         }
     }
     
-    // 現在の画像のコマ検出結果を表示用に更新
-    func updateComicPanelsForCurrentImage() {
-        guard currentImageIndex < imageComicPanels.count else { return }
-        comicPanels = imageComicPanels[currentImageIndex]
-        print("画像 \(currentImageIndex + 1) のコマを表示: \(comicPanels.count)個")
-    }
     
-    func playDialogue(at index: Int) {
-        // 現在の画像のセリフ配列から該当するセリフを取得
-        guard currentImageIndex < imageDialogues.count else { return }
-        let currentImageDialogues = imageDialogues[currentImageIndex]
+    func playDialogue(at index: Int, imageIndex: Int) {
+        // 指定された画像のセリフ配列から該当するセリフを取得
+        guard imageIndex < imageDialogues.count else { return }
+        let currentImageDialogues = imageDialogues[imageIndex]
         guard index < currentImageDialogues.count else { return }
         
         let setting = currentImageDialogues[index]
